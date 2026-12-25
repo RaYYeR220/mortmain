@@ -1,0 +1,126 @@
+[
+  {
+    "name": "one token",
+    "input": {
+      "passphrase": "Test SDF Network ; September 2015",
+      "forwarder": "CATTD2R36NVAN72T7ISOEVI24FUO3GZT22SYKKHI5XZPBJYJE6FGNMKL",
+      "wasmHash": "abababababababababababababababababababababababababababababababab",
+      "address": "GC5LLWTKDEUQDRO4LRB7G5UAVUYFJD4IMNWLDXM7XWJDKZZ56CZJLOSF",
+      "plan": {
+        "to": "CCLCHXWYTSBLVEXNR6Z57Q6WNRHKZVPMGRHLX6E466MAP3HEATHFH42Q",
+        "tokens": [
+          "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA"
+        ],
+        "start": 6441900,
+        "every": 1382400,
+        "life": 3000000,
+        "links": 456,
+        "base": "27672044791398400",
+        "floor": "40000000"
+      }
+    },
+    "links": {
+      "0": {
+        "armTx": "f7618451cb814ac755cd6f274219fe942c737e2828c0bf341cc742d503472bbe"
+      },
+      "1": {
+        "signerTx": "f362da402aaf4f234f3951a065790ee8c6384efb9cb43fccab23ff81b56b82aa",
+        "armTx": "ebc0e92b1a7416b77744d90f7a638283aa7dfc745241f39b3d894788c6f6e81f"
+      },
+      "2": {
+        "signerTx": "40907e329af0bdfed19a2f088b425c137daf597be62e461c2a712414a1811b31",
+        "armTx": "d473cd3cac4fd6ce422a44bfc508fd30fe8edcb9df92efcab57a6f66b4297f66"
+      },
+      "455": {
+        "signerTx": "9fcedc7e4a13c740bec65807bc9c92cdc787d5e9837e704786de5739dbd3d69e",
+        "armTx": "7d0f2e998e5536a583342c11f93b13acdfb008c4de90a0f06a1a64492765714c"
+      }
+    },
+    "digest": "631a993dd7e2678ab8fce774765872b29023c965d5c0374df15e7e5f477f0fd7"
+  },
+  {
+    "name": "two tokens",
+    "input": {
+      "passphrase": "Test SDF Network ; September 2015",
+      "forwarder": "CATTD2R36NVAN72T7ISOEVI24FUO3GZT22SYKKHI5XZPBJYJE6FGNMKL",
+      "wasmHash": "abababababababababababababababababababababababababababababababab",
+      "address": "GC5LLWTKDEUQDRO4LRB7G5UAVUYFJD4IMNWLDXM7XWJDKZZ56CZJLOSF",
+      "plan": {
+        "to": "CCLCHXWYTSBLVEXNR6Z57Q6WNRHKZVPMGRHLX6E466MAP3HEATHFH42Q",
+        "tokens": [
+          "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+          "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
+        ],
+        "start": 6441900,
+        "every": 1382400,
+        "life": 3000000,
+        "links": 456,
+        "base": "27672044791398400",
+        "floor": "40000000"
+      }
+    },
+    "links": {
+      "0": {
+        "armTx": "88592c4306952cf6380146c41288b0174a497675f79547187324004718b12631"
+      },
+      "1": {
+        "signerTx": "950faf14682b4f274a5e32e1af7cc417a8d2ab4b7934308226a7c2e9f978a063",
+        "armTx": "8b6d891aee1e799686b64965a131b31790a98d08a7a894bd5ab87f8cb1d5bef3"
+      },
+      "2": {
+        "signerTx": "094ce1b5c35d3815c9fe49e4b5dacb9f2b4f511fbc779b0be2b50729d8ae2f54",
+        "armTx": "3779ccd331926bc1c04e2dd43e87e5174d753ce134382a5d2c75bdb0b866f636"
+      },
+      "455": {
+        "signerTx": "387c69e3e0d74ebf3ee13f0ca826c5789dbffa61afda0c3d66f06b400e61f3e7",
+        "armTx": "620983f95f8084f1c164bc696fd68756799125a9cd307ae968f3a9aae8607372"
+      }
+    },
+    "digest": "596b62793fd4579df47094b8d4221d4c532139a9cbe78b5f36d45b9b5c6892cb"
+  },
+  {
+    "name": "two tokens and a recovery key",
+    "input": {
+      "passphrase": "Test SDF Network ; September 2015",
+      "forwarder": "CATTD2R36NVAN72T7ISOEVI24FUO3GZT22SYKKHI5XZPBJYJE6FGNMKL",
+      "wasmHash": "abababababababababababababababababababababababababababababababab",
+      "address": "GC5LLWTKDEUQDRO4LRB7G5UAVUYFJD4IMNWLDXM7XWJDKZZ56CZJLOSF",
+      "plan": {
+        "to": "CCLCHXWYTSBLVEXNR6Z57Q6WNRHKZVPMGRHLX6E466MAP3HEATHFH42Q",
+        "tokens": [
+          "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+          "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
+        ],
+        "start": 6441900,
+        "every": 1382400,
+        "life": 3000000,
+        "links": 456,
+        "base": "27672044791398400",
+        "floor": "40000000",
+        "exit": {
+          "key": "GAOF37IFJOPU52IQIKFA2GF7XG25WDJBEOOQJRH42G2WTYQ4PKLHY7SR",
+          "gap": 5000000
+        }
+      }
+    },
+    "links": {
+      "0": {
+        "armTx": "b8a29a56cf2bc77c6a814443f1d7874d526abe9a3758c94848431d3b974b6d1f"
+      },
+      "1": {
+        "signerTx": "6596e55fcfed66e285272c77f3cf2186705c00923a76d99cfb05c04dd538adf9",
+        "armTx": "d2e2c397a2e3b99ea587ba5e146e89b534a31821c1c36cdf56079f1380f443cf"
+      },
+      "2": {
+        "signerTx": "fc329c84a4972f85a50cf6e3423c315fc7c77451816dcbc75d0c394323c7c5bc",
+        "armTx": "b0879aef4b6a86da3e81ea51504ac20138ca3bfd9a6b607d2821c2481886e5e2"
+      },
+      "455": {
+        "signerTx": "61c600f802b2e66b1628e2023719c1746446da86d54a7ce08a9159c053a85993",
+        "armTx": "c5af0d1f70a05ed4ca755086d932d76e2a5a4956d6216e3ab7e60d8c2c49f5cc"
+      }
+    },
+    "exitTx": "01389c7b75d39d23a951f1b971494cfbfd7ab8e6e84ed9efc8e862d9bebad204",
+    "digest": "7e0964c6a2ed43524fde60c4a8dd01ad14511107bd8aaf0f95fdeb37b13206a9"
+  }
+]

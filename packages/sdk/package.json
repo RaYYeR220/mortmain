@@ -1,0 +1,13 @@
+{
+  "name": "mortmain-sdk",
+  "version": "1.0.0",
+  "description": "Keyless Stellar deposit addresses that deliver to one wallet",
+  "license": "MIT",
+  "type": "module",
+  "repository": { "type": "git", "url": "git+https://github.com/RaYYeR220/mortmain.git", "directory": "packages/sdk" },
+  "sideEffects": false,
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "files": ["dist", "vectors"],
+  "scripts": { "build": "tsc -p tsconfig.json" },
+  "dependencies": { "@stellar/stellar-sdk": "^17.4.0" }
+}

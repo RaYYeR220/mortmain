@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vitest';
+import { MuxedAccount, Account, xdr } from '@stellar/stellar-sdk';
+import { EVERY, LIFE, LINKS, PlanError, floorFor, planFromScVal, planToScVal, validatePlan, type Plan } from '../src/plan.js';
+import { ADDRESS, FORWARDER, RECOVERY, USDC_ID, WALLET, XLM_ID, samplePlan } from './fixtures.js';
+
+const codeOf = (plan: Plan): string => {
+  try {
+    validatePlan(plan, FORWARDER);
+  } catch (e) {
+    if (e instanceof PlanError) return e.code;
+    throw e;
+  }
+  return 'ok';
+};
+
+describe('plan encoding', () => {
+  it('survives a round trip through the contract format', () => {
+    for (const plan of [samplePlan(), samplePlan({ exit: { key: RECOVERY, gap: 5_000_000 } })]) {
+      const wire = planToScVal(plan).toXdr('base64');
+      expect(planFromScVal(xdr.ScVal.fromXdr(wire, 'base64'))).toEqual(plan);
+    }
+  });
+});
+
+describe('default schedule', () => {
+  it('covers 100 years and survives one missed renewal', () => {
+    const ledgersPerDay = 86_400 / 5;
+    const covered = (LINKS - 1) * EVERY + LIFE;
+    expect(covered / ledgersPerDay / 365.25).toBeGreaterThan(100);
+    expect((LIFE - 2 * EVERY) / ledgersPerDay).toBeGreaterThan(13);
+  });
+});
+
+describe('floorFor', () => {
+  it('is 4 XLM for one trustline', () => {
+    expect(floorFor(1)).toBe(40_000_000n);
+    expect(floorFor(0)).toBe(35_000_000n);
+  });
+});
+
+describe('validatePlan', () => {
+  it('accepts the default schedule', () => {
+    expect(codeOf(samplePlan())).toBe('ok');
+    expect(codeOf(samplePlan({ exit: { key: RECOVERY, gap: 3_000_001 } }))).toBe('ok');
+  });
+
+  it('names what is wrong with the wallet', () => {
+    const muxed = new MuxedAccount(new Account(ADDRESS, '0'), '7').accountId();
+    const typo = WALLET.slice(0, 20) + (WALLET[20] === 'A' ? 'B' : 'A') + WALLET.slice(21);
+    expect(codeOf(samplePlan({ to: ADDRESS }))).toBe('wallet_is_classic');
+    expect(codeOf(samplePlan({ to: muxed }))).toBe('wallet_is_muxed');
+    expect(codeOf(samplePlan({ to: typo }))).toBe('wallet_malformed');
+    expect(codeOf(samplePlan({ to: '' }))).toBe('wallet_malformed');
+    expect(codeOf(samplePlan({ to: FORWARDER }))).toBe('wallet_is_forwarder');
+  });
+
+  it('refuses token lists that cannot work', () => {
+    expect(codeOf(samplePlan({ tokens: [] }))).toBe('no_tokens');
+    expect(codeOf(samplePlan({ tokens: Array(6).fill(USDC_ID) }))).toBe('too_many_tokens');
+    expect(codeOf(samplePlan({ tokens: [USDC_ID, XLM_ID, USDC_ID] }))).toBe('token_repeated');
+    expect(codeOf(samplePlan({ tokens: ['USDC'] }))).toBe('token_malformed');
+  });
+
+  it('refuses schedules with gaps or without an end', () => {
+    expect(codeOf(samplePlan({ life: 2 * 1_382_400 }))).toBe('gap_after_one_miss');
+    expect(codeOf(samplePlan({ links: 0 }))).toBe('links_out_of_range');
+    expect(codeOf(samplePlan({ start: 4_290_000_000 }))).toBe('schedule_overflow');
+    expect(codeOf(samplePlan({ links: 1, every: 0, life: 300 }))).toBe('ok');
+  });
+
+  it('refuses a recovery key that could wake up while the chain is healthy', () => {
+    expect(codeOf(samplePlan({ exit: { key: RECOVERY, gap: 3_000_000 } }))).toBe('exit_gap_too_short');
+    expect(codeOf(samplePlan({ exit: { key: WALLET, gap: 9_000_000 } }))).toBe('exit_key_malformed');
+  });
+});
