@@ -1,4 +1,4 @@
-import { Account, Address, Asset, Keypair, Operation, TransactionBuilder, nativeToScVal, type xdr } from '@stellar/stellar-sdk';
+import { Account, Address, Asset, Keypair, Operation, TransactionBuilder, nativeToScVal, rpc, type xdr } from '@stellar/stellar-sdk';
 import {
   audit,
   checkCourier,
@@ -32,10 +32,16 @@ const lastReceipt = (opened: OpenedAddress) => opened.receipts.at(-1)!.receipt;
 /** Signs with the address's own key, the one that should be worthless. */
 async function withDeadKey(client: Client, o: OpenedAddress, op: xdr.Operation): Promise<Receipt> {
   const { sequence } = (await client.account(o.address))!;
-  const tx = new TransactionBuilder(new Account(o.address, String(sequence)), {
+  let tx = new TransactionBuilder(new Account(o.address, String(sequence)), {
     fee: '100000',
     networkPassphrase: client.net.passphrase,
   }).addOperation(op).setTimeout(60).build();
+  if (tx.operations[0]!.type === 'invokeHostFunction') {
+    // Complete in every way but the signature, so that nothing else can be the reason.
+    const simulated = await client.rpc.simulateTransaction(tx);
+    if (rpc.Api.isSimulationError(simulated)) throw new Error(simulated.error);
+    tx = rpc.assembleTransaction(tx, simulated).build();
+  }
   tx.sign(Keypair.fromSecret(o.deadKey));
   return client.submit(tx);
 }
