@@ -4,6 +4,8 @@
 
 An exchange can only withdraw to a classic Stellar account, a `G…` address. A passkey wallet is a contract, a `C…` address. So the person with the safest and simplest wallet on Stellar cannot withdraw to it.
 
+On December 25, 2026, 47,770 contracts held 131 million USDC on Stellar ([Horizon](https://horizon.stellar.org/assets?asset_code=USDC&asset_issuer=GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN); that counts every contract, not only wallets). An ordinary withdrawal can reach none of them.
+
 Every known way around this has a catch: the address expires, or everybody's money goes through one shared account, or a company keeps a key for each user. Mortmain gives the wallet a `G…` address of its own. It belongs to nobody, it can send money to that one wallet and nowhere else, and any stranger can keep it running.
 
 *Mortmain* is an old legal word for property that can never change hands: "dead hand".

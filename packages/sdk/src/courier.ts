@@ -230,7 +230,10 @@ export function courierFromJson(net: Network, json: string): Courier {
   return deriveCourier({ ...rest, net, asset: parseAsset(net, asset), amount: BigInt(amount), salt: BigInt(salt) });
 }
 
-/** Problems that would make an exchange payment fail or get lost. Empty means ready to send. */
+/**
+ * Problems the network can see before an exchange is paid. An empty list does not mean
+ * that no memo is needed: most exchanges that need one do not say so on the network.
+ */
 export async function checkDestination(
   client: Client,
   o: Pick<CourierInput, 'exchange' | 'asset' | 'amount' | 'memo'>,

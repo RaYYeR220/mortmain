@@ -21,6 +21,7 @@
 | Two implementations can agree on every hash | Tested | [`vectors/v1.json`](packages/sdk/vectors/v1.json) |
 | Whatever strangers do and in whatever order, money is on the address or in its wallet | Tested, 256 random sequences | [`invariants.rs`](contracts/forwarder/src/invariants.rs) |
 | The code on the network was built from this source | Live, plus a build in CI that has to give the same hash | lane `code`; [`ci.yml`](.github/workflows/ci.yml) |
+| 47,770 contracts held 131 million USDC on Stellar | Read on December 25, 2026, 23:02 UTC. Changes daily | [Horizon](https://horizon.stellar.org/assets?asset_code=USDC&asset_issuer=GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN), `num_contracts` and `contracts_amount` |
 | A renewal uses 24 to 52% of its fixed limits and at most 4.4% of its fixed fee | Measured | `npx tsx scripts/check-footprint.ts` |
 
 ## What we do not claim

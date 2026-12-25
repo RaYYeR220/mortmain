@@ -56,6 +56,7 @@ describe('wrong usage exits 2 and says why, before touching the network', () => 
     [`send --to ${CLASSIC} --from ${WALLET}`, /--amount is missing/],
     [`send --to ${CLASSIC} --from ${WALLET} --amount 1.23456789`, /not an amount/],
     [`send --to ${CLASSIC} --from ${WALLET} --amount 1 --memo a --memo-id 1`, /either --memo or --memo-id/],
+    [`send --to ${CLASSIC} --from ${WALLET} --amount 1`, /lose a payment without a memo/],
     [`keep ${CLASSIC} --interval 0`, /whole number above zero/],
   ];
   it.each(cases)('%s', async (args, message) => {

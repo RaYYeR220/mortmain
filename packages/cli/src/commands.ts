@@ -43,7 +43,8 @@ export const HELP = `mortmain: Stellar deposit addresses with no usable key
   send --to G... --from C... --amount N
                            Pay an exchange from a contract wallet
       --asset ASSET          Default: USDC
-      --memo TEXT, --memo-id N
+      --memo TEXT, --memo-id N, --no-memo
+                             What the exchange shows next to its address
       --from-payer           The payer brings the money, not the wallet
   resume FILE              Finish or refund a payment that was interrupted
 
@@ -67,6 +68,7 @@ const OPTIONS = {
   amount: { type: 'string' },
   memo: { type: 'string' },
   'memo-id': { type: 'string' },
+  'no-memo': { type: 'boolean', default: false },
   'from-payer': { type: 'boolean', default: false },
   'exit-key': { type: 'string' },
   'exit-gap': { type: 'string' },
@@ -234,14 +236,19 @@ async function send(ctx: Context): Promise<number> {
   const { client, flags, say } = ctx;
   const amount = parseAmount(required(flags.amount, '--amount'));
   if (amount === undefined) throw new UsageError(`"${flags.amount}" is not an amount.`);
+  const exchange = required(flags.to, '--to');
   if (flags.memo && flags['memo-id']) throw new UsageError('Use either --memo or --memo-id.');
+  // Few exchanges mark their account as needing a memo, so the network cannot warn about this.
+  if (StrKey.isValidEd25519PublicKey(exchange) && !flags.memo && !flags['memo-id'] && !flags['no-memo']) {
+    throw new UsageError('Most exchanges lose a payment without a memo. Give --memo or --memo-id, or --no-memo if yours shows none.');
+  }
   const asset: Asset = parseAsset(client.net, flags.asset?.[0] ?? 'USDC');
   const memo: CourierInput['memo'] = flags.memo
     ? { type: 'text', value: flags.memo }
     : flags['memo-id'] ? { type: 'id', value: flags['memo-id'] } : undefined;
   const order = {
     wallet: required(flags.from, '--from'),
-    exchange: required(flags.to, '--to'),
+    exchange,
     asset,
     amount,
     ...(memo && { memo }),
