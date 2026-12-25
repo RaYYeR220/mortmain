@@ -11,7 +11,6 @@ export function reportLines(report: AuditReport): string[] {
     `${report.address}  ${report.verdict.toUpperCase()}`,
     report.summary,
     ...report.checks.map((c) => `  ${MARK[c.status]}  ${c.title.padEnd(width)}  ${c.detail}`),
-    ...(report.linksLeft === undefined ? [] : [`  ${report.linksLeft} renewals left`]),
   ];
 }
 
