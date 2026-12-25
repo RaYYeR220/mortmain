@@ -4,9 +4,14 @@ use soroban_sdk::{contracterror, contractevent, contracttype, Address, BytesN, V
 /// resources that are fixed when the address is created.
 pub const MAX_TOKENS: u32 = 5;
 
-/// Longest chain an address can have. Everyone who checks an address recomputes
-/// its whole chain, so the length has to stay bounded.
-pub const MAX_LINKS: u32 = 1_000;
+/// Longest chain an address can have. At 80 days per link this is about where the
+/// ledger number itself runs out, so there is room if ledgers get faster.
+pub const MAX_LINKS: u32 = 3_000;
+
+/// Longest life of one renewal. Three quarters of it is less than the 180 days the
+/// network allows today. With a much longer one, an address could work now, look
+/// sound, and then accept no renewal for years.
+pub const MAX_LIFE: u32 = 4_000_000;
 
 /// A way out the owner may choose when the address is created.
 #[contracttype]

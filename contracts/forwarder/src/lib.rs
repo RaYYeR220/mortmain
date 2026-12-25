@@ -12,10 +12,11 @@ pub use types::*;
 
 use soroban_sdk::{contract, contractimpl, token::TokenClient, Address, Bytes, Env};
 
-/// Lifetime given to an address's record on every delivery: about 173 days.
+/// Lifetime given to everything an address depends on: about 173 days.
 const KEEP: u32 = 3_000_000;
-/// The record is topped up only once a month's worth of it is gone.
+/// It is topped up only once a month's worth of it is gone.
 const TOP_UP_BELOW: u32 = KEEP - 518_400;
+const DAY: u32 = 17_280;
 
 #[contract]
 pub struct Forwarder;
@@ -28,9 +29,9 @@ impl Forwarder {
     /// The first call binds `from` to `plan` for good; later calls must bring
     /// the same plan. Needs the authorisation of `from`.
     ///
-    /// Storage lifetimes are deliberately not extended here. Rent would make
-    /// the cost of this call depend on ledger state, and its limits are fixed
-    /// years in advance. [`Forwarder::sweep`] extends them instead.
+    /// Also keeps the record of `from` and its token contracts from being archived
+    /// before the next renewal. A renewal that meets an archived entry fails and is
+    /// used up, and any stranger can submit it at that moment.
     pub fn arm(e: Env, from: Address, plan: Plan, until: u32) -> Result<(), Error> {
         from.require_auth();
 
@@ -46,9 +47,13 @@ impl Forwarder {
             }
         }
 
+        store.extend_ttl(&key, TOP_UP_BELOW, KEEP);
+
         let until = longest(until, plan.life, e.ledger().max_live_until_ledger());
         for token in plan.tokens.iter() {
             TokenClient::new(&e, &token).approve(&from, &me, &i128::MAX, &until);
+            e.deployer()
+                .extend_ttl_for_contract_instance(token, TOP_UP_BELOW, KEEP);
         }
         Armed {
             from,
@@ -63,9 +68,10 @@ impl Forwarder {
     /// amount. Anyone may call it. XLM leaves the plan's `floor` behind.
     ///
     /// `leave` can keep more than that on the address, normally 0. It is there
-    /// for the day the network asks accounts for a larger reserve than `floor`.
+    /// for the day the network asks accounts for a larger reserve than `floor`:
+    /// a delivery that would leave too little for the next renewal fails.
     ///
-    /// Each delivery also keeps the address's record from being archived.
+    /// Each delivery also keeps the address's record and this contract alive.
     pub fn sweep(e: Env, from: Address, token: Address, leave: i128) -> Result<i128, Error> {
         let me = e.current_contract_address();
         let plan = Self::plan(e.clone(), from.clone()).ok_or(Error::NotArmed)?;
@@ -74,20 +80,34 @@ impl Forwarder {
         }
 
         let client = TokenClient::new(&e, &token);
-        let floor = if token == native(&e) { plan.floor } else { 0 };
-        let amount = client.balance(&from) - floor.max(leave);
+        let is_xlm = token == native(&e);
+        let rest = if is_xlm {
+            plan.floor.max(leave)
+        } else {
+            leave.max(0)
+        };
+        let amount = client.balance(&from) - rest;
         if amount <= 0 {
             return Err(Error::NothingToSweep);
         }
 
         client.transfer_from(&me, &from, &plan.to, &amount);
+        if is_xlm && plan.links > 1 {
+            // Contracts cannot read the account reserve, but XLM refuses to move if
+            // less than that would stay. A renewal needs one more entry than the
+            // three or more an address always pays for, so a third on top is enough.
+            client.transfer_from(&me, &from, &from, &((rest + 3) / 4));
+        }
 
         let key = DataKey::Plan(from.clone());
         e.storage()
             .persistent()
             .extend_ttl(&key, TOP_UP_BELOW, KEEP);
-        e.deployer()
-            .extend_ttl_for_contract_instance(me, TOP_UP_BELOW, KEEP);
+        let deployer = e.deployer();
+        deployer.extend_ttl_for_contract_instance(me.clone(), TOP_UP_BELOW, KEEP);
+        // The code costs about a hundred times more to keep than a record. It is
+        // shared, so each delivery pays for one day of it at most.
+        deployer.extend_ttl_for_code_with_limits(me, KEEP, DAY, DAY);
 
         Swept {
             from,
@@ -105,19 +125,20 @@ impl Forwarder {
     }
 }
 
-/// The longest lifetime the network accepts, out of the three that every renewal
-/// carries an authorisation for: all of `life`, three quarters of it, or half.
+/// The longest lifetime the network accepts, out of the four that every renewal
+/// carries an authorisation for: all of `life`, three quarters, half, or a quarter.
 ///
 /// How long an allowance may live is a network setting, and a renewal fixed years
 /// ago must not fail because it was lowered. The choice has to come from a fixed
 /// list, because an authorisation covers exact arguments and nothing else. Half of
-/// `life` still reaches the next renewal.
+/// `life` still reaches the next renewal. With a quarter, deliveries pause in
+/// between, but the network's rules do not allow a limit below that.
 fn longest(until: u32, life: u32, limit: u32) -> u32 {
     let shorter = |quarters: u32| until.saturating_sub(life / 4 * quarters);
-    (0..2)
+    (0..3)
         .map(shorter)
         .find(|u| *u <= limit)
-        .unwrap_or(shorter(2))
+        .unwrap_or(shorter(3))
 }
 
 /// Refuses plans that could never deliver.
@@ -130,6 +151,7 @@ fn check(plan: &Plan, from: &Address, me: &Address) -> Result<(), Error> {
         || plan.to == *from
         || plan.to == *me
         || plan.floor < 0
+        || plan.life > MAX_LIFE
         || plan.links == 0
         || plan.links > MAX_LINKS;
     if bad {
