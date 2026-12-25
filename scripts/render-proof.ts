@@ -25,9 +25,11 @@ interface Demo {
 const file = (path: string) => new URL(`../${path}`, import.meta.url);
 const read = (path: string) => readFileSync(file(path), 'utf8').replaceAll('\r\n', '\n');
 const proof: Recorded = JSON.parse(read('proof/recorded.json'));
+const future: Recorded = JSON.parse(read('proof/future.json'));
 const demo: Demo = JSON.parse(read('proof/demo.json'));
 const day = proof.date.slice(0, 10);
 const total = proof.passed + proof.missed;
+if (future.wasmHash !== proof.wasmHash) throw new Error('The two recorded proofs are about different builds.');
 const withTx = proof.claims.filter((c) => c.tx).length;
 
 const LANES: Record<string, string> = {
@@ -39,28 +41,42 @@ const LANES: Record<string, string> = {
   reborn: 'A dishonest creator, and the audit that catches it',
   refund: 'The exchange cannot take the money',
   dust: 'Somebody tries to block a courier',
+  recover: 'The optional recovery key',
   rebuild: 'Anybody can rebuild the chain',
+};
+const FUTURE_LANES: Record<string, string> = {
+  storage: 'Everything was archived, and the storage limit is as low as it can get',
+  reserve: 'The network raises the account reserve, twice',
 };
 
 const row = (c: Claim) => `| ${c.claim} | \`${c.got}\` | ${c.tx ? `[transaction](${c.tx})` : ''} |`;
-const lanes = Object.entries(LANES).map(([lane, title]) => {
-  const rows = proof.claims.filter((c) => c.lane === lane).map(row);
-  return `## ${title}\n\n| Claim | Result | |\n|---|---|---|\n${rows.join('\n')}\n`;
-});
-const unknown = proof.claims.filter((c) => !(c.lane in LANES));
-if (unknown.length > 0) throw new Error(`No title for lane "${unknown[0]!.lane}".`);
+function tables(claims: Claim[], titles: Record<string, string>): string {
+  const unknown = claims.find((c) => !(c.lane in titles));
+  if (unknown) throw new Error(`No title for lane "${unknown.lane}".`);
+  return Object.entries(titles).map(([lane, title]) => {
+    const rows = claims.filter((c) => c.lane === lane).map(row);
+    return `### ${title}\n\n| Claim | Result | |\n|---|---|---|\n${rows.join('\n')}\n`;
+  }).join('\n');
+}
 
 const page = `# Recorded proof
 
-One run of \`npm run prove -- --save\` on Stellar testnet, ${day}: **${proof.passed} of ${total} claims held** in ${proof.seconds} seconds, ${withTx} of them with a transaction of their own. This page is generated from [\`recorded.json\`](recorded.json). Run \`npm run prove\` to get your own.
+A failure code such as \`tx_bad_auth\` is a pass: that action had to be refused, for exactly that reason. This page is generated from [\`recorded.json\`](recorded.json) and [\`future.json\`](future.json).
+
+## On Stellar testnet
+
+One run of \`npm run prove -- --save\`, ${day}: **${proof.passed} of ${total} claims held** in ${proof.seconds} seconds, ${withTx} of them with a transaction of their own. Run \`npm run prove\` to get your own.
 
 Forwarder \`${proof.forwarder}\`, code \`${proof.wasmHash}\`.
 
-A failure code such as \`tx_bad_auth\` is a pass: that action had to be refused, for exactly that reason.
+${tables(proof.claims, LANES)}
+## On a private network whose rules change
 
-${lanes.join('\n')}`;
+One run of \`npm run prove:future -- --save\`, ${future.date.slice(0, 10)}: **${future.passed} of ${future.passed + future.missed} claims held** in ${future.seconds} seconds. The network runs in Docker and is gone afterwards, so there are no links here. Same contract, same code.
 
-const summary = `**${proof.passed} of ${total} claims held** in the recorded run (${day}, ${proof.seconds} seconds). [Every claim with its transaction](proof/README.md).`;
+${tables(future.claims, FUTURE_LANES)}`;
+
+const summary = `**${proof.passed} of ${total} claims held** in the recorded run (${day}, ${proof.seconds} seconds). [Every claim with its transaction](proof/README.md). On a private network whose rules change, ${future.passed} of ${future.passed + future.missed}.`;
 
 // Any funded account will do as the thief's. Friendbot's is always there.
 const FRIENDBOT = 'GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR';

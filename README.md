@@ -11,7 +11,7 @@ Every known way around this has a catch: the address expires, or everybody's mon
 *Mortmain* is an old legal word for property that can never change hands: "dead hand".
 
 <!-- proof -->
-**57 of 57 claims held** in the recorded run (2026-12-25, 95 seconds). [Every claim with its transaction](proof/README.md).
+**63 of 63 claims held** in the recorded run (2026-12-25, 94 seconds). [Every claim with its transaction](proof/README.md). On a private network whose rules change, 22 of 22.
 <!-- /proof -->
 
 ## Run it
@@ -25,14 +25,16 @@ npm ci && npm run prove
 
 `prove` makes its own accounts on Stellar testnet and checks every claim in this file against the live network, attacks included, in about 100 seconds. It exits with 1 if a single one does not hold.
 
+An address is meant to outlive today's network settings, and testnet does not change those on request. If you have Docker, `npm run prove:future` starts a private Stellar network, raises the account reserve, cuts the storage limit to the lowest legal value, lets contracts be archived, and checks that addresses go on working.
+
 <!-- demo -->
 ## Take the money
 
-This is the secret key of a deposit address on testnet, [`GBUQ2G…TKHFVY`](https://stellar.expert/explorer/testnet/account/GBUQ2GLZEWDCRIP7GKYJGK3NH2RIHYYWFL5TUPOOJA7UGBH7XBTKHFVY). Try to spend 1 XLM from it with the official [Stellar CLI](https://developers.stellar.org/docs/tools/cli):
+This is the secret key of a deposit address on testnet, [`GARYWC…7D7EEW`](https://stellar.expert/explorer/testnet/account/GARYWCL7GPCYJCRTDT5QU3PXFE3DYVTT64C2HA77FZN7L65WKV7D7EEW). Try to spend 1 XLM from it with the official [Stellar CLI](https://developers.stellar.org/docs/tools/cli):
 
 ```sh
 stellar tx new payment --network testnet --amount 10000000 \
-  --source-account SCUXY7IT5TPU4VN6XYVP4QGAFKORCBO6XSPC4BR6UQHZ436G4F3YEGJG \
+  --source-account SDRPHYDRYJTQSGQ7ZNK4Q2O64PMTZHJNETAETWQ3SING5O7UFFMYFDJ3 \
   --destination GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR
 ```
 
@@ -40,7 +42,7 @@ stellar tx new payment --network testnet --amount 10000000 \
 error: transaction submission failed: TxBadAuth
 ```
 
-Then see what the address is: `npx mortmain audit GBUQ2GLZEWDCRIP7GKYJGK3NH2RIHYYWFL5TUPOOJA7UGBH7XBTKHFVY`.
+Then see what the address is: `npx mortmain audit GARYWCL7GPCYJCRTDT5QU3PXFE3DYVTT64C2HA77FZN7L65WKV7D7EEW`.
 <!-- /demo -->
 
 ## Who it is for
@@ -102,7 +104,7 @@ flowchart LR
 2. **It still can do one thing.** An account may name a transaction in advance by its hash and accept it later without a signature. The birth transaction names exactly two: the first renewal and the link after it.
 3. **A renewal** gives the forwarder contract an allowance over the address. Stellar allowances end after 180 days at most, so each link also names the next one. 456 links, one every 80 days, make 100 years.
 4. **Nobody has to store anything.** All 456 links follow from public data on the ledger. Anyone can recompute them, submit the one that is due, and check that nothing else was ever allowed.
-5. **The forwarder** knows one wallet for each address and can never be told another. Anyone may press the button, and pays a fee of about 0.01 XLM for it.
+5. **The forwarder** knows one wallet for each address and can never be told another. Anyone may press the button, and usually pays about 0.01 XLM for it. A renewal costs about 0.2 XLM.
 
 The exact construction, enough to write a second implementation from, is in [SPEC.md](SPEC.md).
 
@@ -132,22 +134,22 @@ Every statement with its evidence, and the list of what we do not claim: [CLAIMS
 
 ## Limits
 
-- **The chain is fixed at birth.** A future protocol change could make its later links too expensive or invalid. The margins are wide (2 to 4 times the resources, 23 times the fee) and lower limits on lifetimes are planned for, but this is a margin, not a guarantee. An optional recovery key exists for this case. It is off by default, and every audit shows it.
+- **The chain is fixed at birth.** A future protocol change could make its later links too expensive or invalid. The margins are wide (at least 7 times the resources and 25 times the fee), and lower limits and a larger reserve are planned for, but this is a margin, not a guarantee. An optional recovery key exists for this case. It is off by default, and every audit shows it.
 - **Somebody has to press the button.** Missing one renewal changes nothing. After two in a row deliveries pause, and the money waits until anyone catches up.
-- **The reserve stays for good:** 4 XLM for an address that takes USDC.
-- **Only tokens chosen at birth** can be received, up to five.
+- **The reserve stays for good:** 6 XLM for an address that takes USDC. Today's network asks for 2.5. The rest is there because an address with too little cannot renew: it is enough until the network more than doubles what it asks for. After that somebody has to add some.
+- **Only tokens chosen at birth** can be received, up to five. XLM is always one of them.
 - **Not audited by a third party.** What we attacked and what can go wrong is in [SECURITY.md](SECURITY.md).
 
-One thing we got wrong first: the first version paid for storage inside every renewal. That cost about 12 XLM each time, and the fixed limits failed on the live network. Deliveries pay for it now, a little at a time.
+Two things we got wrong first. The first version kept the whole contract in storage from inside every renewal; that cost about 12 XLM each time and failed on the live network, because it was more than the limits fixed at birth. And a later version could be killed by the network itself: had the account reserve gone up, a stranger could have delivered the XLM that the next renewal needed, and locked up everything that arrived afterwards. Now the forwarder refuses that delivery, and `prove:future` tries it.
 
 ## What is in here
 
 | | |
 |---|---|
-| [`contracts/forwarder`](contracts/forwarder/src/lib.rs) | The contract, about 120 lines |
+| [`contracts/forwarder`](contracts/forwarder/src/lib.rs) | The contract, about 110 lines of code |
 | [`packages/sdk`](packages/sdk/src) | Open, audit, renew, deliver, send |
 | [`packages/cli`](packages/cli/src) | `mortmain`, also a Stellar CLI plugin |
-| [`prove`](prove/lanes.ts) | The live proof |
+| [`prove`](prove/lanes.ts) | The live proof, and [the one with changed rules](prove/future.ts) |
 | [`SPEC.md`](SPEC.md), [`vectors`](packages/sdk/vectors/v1.json) | The construction, with test vectors |
 
 Tests, builds and the rules of the code are in [AGENTS.md](AGENTS.md). Everything here was written for Stellar Hacks: Full Orbit, starting on 25 December 2026.

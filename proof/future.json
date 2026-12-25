@@ -1,0 +1,167 @@
+{
+  "network": "private",
+  "wasmHash": "5b3771771abc853f1721924e6a99b27db6d58a1232e08806b39563fe73458400",
+  "date": "2026-12-25T23:58:17.823Z",
+  "seconds": 168,
+  "passed": 22,
+  "missed": 0,
+  "notes": [
+    "A made-up TESTUSD stands in for USDC: there is none on a private network."
+  ],
+  "claims": [
+    {
+      "lane": "storage",
+      "claim": "forwarder, its code and the token are archived",
+      "expected": "3",
+      "got": "3",
+      "ok": true
+    },
+    {
+      "lane": "storage",
+      "claim": "address opened for 100 years, after restoring them",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true
+    },
+    {
+      "lane": "storage",
+      "claim": "the first renewal took the shortest of its four lifetimes",
+      "expected": "750070",
+      "got": "750070",
+      "ok": true
+    },
+    {
+      "lane": "storage",
+      "claim": "exchange pays it",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true
+    },
+    {
+      "lane": "storage",
+      "claim": "delivered",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true
+    },
+    {
+      "lane": "storage",
+      "claim": "wallet holds",
+      "expected": "5",
+      "got": "5",
+      "ok": true
+    },
+    {
+      "lane": "storage",
+      "claim": "storage extended as far as the new limit allows",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true
+    },
+    {
+      "lane": "reserve",
+      "claim": "three addresses opened, each with 6 XLM",
+      "expected": "true",
+      "got": "true",
+      "ok": true
+    },
+    {
+      "lane": "reserve",
+      "claim": "the reserve per entry doubles, the audit still agrees",
+      "expected": "pass",
+      "got": "pass",
+      "ok": true
+    },
+    {
+      "lane": "reserve",
+      "claim": "stranger delivers XLM that arrived",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true
+    },
+    {
+      "lane": "reserve",
+      "claim": "the first address renews without any help",
+      "expected": "true",
+      "got": "true",
+      "ok": true
+    },
+    {
+      "lane": "reserve",
+      "claim": "the second address renews without any help",
+      "expected": "true",
+      "got": "true",
+      "ok": true
+    },
+    {
+      "lane": "reserve",
+      "claim": "the third address renews without any help",
+      "expected": "true",
+      "got": "true",
+      "ok": true
+    },
+    {
+      "lane": "reserve",
+      "claim": "the reserve rises again: the audit raises the alarm",
+      "expected": "fail",
+      "got": "fail",
+      "ok": true
+    },
+    {
+      "lane": "reserve",
+      "claim": "stranger takes out the XLM the next renewal needs",
+      "expected": "invoke_host_function_trapped",
+      "got": "invoke_host_function_trapped",
+      "ok": true
+    },
+    {
+      "lane": "reserve",
+      "claim": "an honest delivery leaves enough behind",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true
+    },
+    {
+      "lane": "reserve",
+      "claim": "so that address renews",
+      "expected": "true",
+      "got": "true",
+      "ok": true
+    },
+    {
+      "lane": "reserve",
+      "claim": "the second has too little, and the keeper does not waste its renewal",
+      "expected": "low_reserve",
+      "got": "low_reserve",
+      "ok": true
+    },
+    {
+      "lane": "reserve",
+      "claim": "it says how much is missing",
+      "expected": "0.5",
+      "got": "0.5",
+      "ok": true
+    },
+    {
+      "lane": "reserve",
+      "claim": "with that, it renews",
+      "expected": "true",
+      "got": "true",
+      "ok": true
+    },
+    {
+      "lane": "reserve",
+      "claim": "(known limit) a stranger wastes the renewal of the third, which nobody helped",
+      "expected": "set_options_low_reserve",
+      "got": "set_options_low_reserve",
+      "ok": true
+    },
+    {
+      "lane": "reserve",
+      "claim": "the audit says so",
+      "expected": "broken",
+      "got": "broken",
+      "ok": true
+    }
+  ]
+}
