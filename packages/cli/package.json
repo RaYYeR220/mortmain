@@ -6,8 +6,8 @@
   "type": "module",
   "engines": { "node": ">=22.12" },
   "repository": { "type": "git", "url": "git+https://github.com/RaYYeR220/mortmain.git", "directory": "packages/cli" },
-  "bin": { "mortmain": "dist/index.js", "stellar-mortmain": "dist/index.js" },
-  "files": ["dist"],
+  "bin": { "mortmain": "bin/mortmain.js", "stellar-mortmain": "bin/mortmain.js" },
+  "files": ["bin", "dist"],
   "scripts": { "build": "tsc -p tsconfig.json" },
   "dependencies": { "@stellar/stellar-sdk": "^17.4.0", "mortmain-sdk": "1.0.0" }
 }
