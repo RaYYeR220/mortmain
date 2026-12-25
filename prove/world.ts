@@ -22,7 +22,8 @@ export interface World {
 const PEOPLE = 19;
 const DOLLARS = 20;
 
-export async function makeWorld(client: Client, report: Report, ownToken: boolean): Promise<World> {
+/** `ownToken`: the reason for not even trying to buy real testnet USDC. */
+export async function makeWorld(client: Client, report: Report, ownToken?: string): Promise<World> {
   const bank = await client.throwawayAccount();
   const people = Array.from({ length: PEOPLE }, () => Keypair.random());
   const poorExchange = Keypair.random();
@@ -39,19 +40,23 @@ export async function makeWorld(client: Client, report: Report, ownToken: boolea
         Operation.payment({ destination: k.publicKey(), asset: dollar, amount: String(DOLLARS) }),
       ]),
     ], people);
-  let dollar = usdc(client.net);
-  let made = ownToken ? { ok: false, code: 'asked for --own-token' } : await setup(dollar, [
-    Operation.changeTrust({ asset: dollar }),
-    Operation.pathPaymentStrictReceive({
-      sendAsset: Asset.native(),
-      sendMax: '2500',
-      destination: bank.publicKey(),
-      destAsset: dollar,
-      destAmount: String(PEOPLE * DOLLARS),
-    }),
-  ]);
+  const buy = async () => {
+    dollar = usdc(client.net);
+    return setup(dollar, [
+      Operation.changeTrust({ asset: dollar }),
+      Operation.pathPaymentStrictReceive({
+        sendAsset: Asset.native(),
+        sendMax: '2500',
+        destination: bank.publicKey(),
+        destAsset: dollar,
+        destAmount: String(PEOPLE * DOLLARS),
+      }),
+    ]);
+  };
+  let dollar = Asset.native();
+  let made = ownToken ? { ok: false, code: ownToken } : await buy();
   if (!made.ok) {
-    report.note(`Testnet USDC cannot be bought right now (${made.code}), so a made-up TESTUSD stands in for it.`);
+    report.note(`A made-up TESTUSD stands in for USDC: ${made.code}.`);
     dollar = new Asset('TESTUSD', bank.publicKey());
     made = await setup(dollar, []);
     if (made.ok) made = await client.deployAsset(dollar, bank);

@@ -112,7 +112,7 @@ export class Client {
   readonly rpc: rpc.Server;
 
   constructor(readonly net: Network) {
-    this.rpc = new rpc.Server(net.rpcUrl);
+    this.rpc = new rpc.Server(net.rpcUrl, { allowHttp: net.name === 'private' });
   }
 
   /** A new account filled with free test money. Testnet only. */
@@ -318,7 +318,17 @@ export class Client {
    */
   async extendStorage(address: string, payer: Keypair): Promise<Receipt> {
     const tokens = (await this.boundPlan(address))?.plan.tokens ?? [];
-    return this.wakeContracts(tokens, payer, { address, lasting: LIFE - MONTH, extendTo: LIFE });
+    const life = Math.min(LIFE, await this.longestLife());
+    return this.wakeContracts(tokens, payer, { address, lasting: life - MONTH, extendTo: life });
+  }
+
+  /** Ledgers an entry can be kept for at most. A network setting, 180 days today. */
+  async longestLife(): Promise<number> {
+    const { configSettingStateArchival } = xdr.ConfigSettingId;
+    const key = xdr.LedgerKey.configSetting(new xdr.LedgerKeyConfigSetting({ configSettingId: configSettingStateArchival }));
+    const [entry] = (await this.rpc.getLedgerEntries(key)).entries;
+    const { configSetting } = entry!.val as xdr.LedgerEntryDataConfigSetting;
+    return (configSetting as xdr.ConfigSettingEntryStateArchival).stateArchivalSettings.maxEntryTtl - 1;
   }
 
   /**

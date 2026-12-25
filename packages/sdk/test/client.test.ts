@@ -58,6 +58,42 @@ describe('wakeContracts', () => {
   });
 });
 
+describe('extendStorage', () => {
+  /** What the keeper pays for when every entry lives `left` more ledgers and the network allows `limit`. */
+  async function kept(left: number, limit: number) {
+    const client = new Client(net);
+    const paid: { extendTo: number; entries: number }[] = [];
+    Object.assign(client, {
+      boundPlan: async () => ({ plan: samplePlan(), liveUntil: NOW + left }),
+      longestLife: async () => limit,
+      rpc: {
+        getLedgerEntries: async (...keys: xdr.LedgerKey[]) => ({
+          latestLedger: NOW,
+          entries: keys.map((key) => ({ key, liveUntilLedgerSeq: NOW + left })),
+        }),
+      },
+      prepareAndSubmit: async (_: Keypair, op: xdr.Operation, o: { data: xdr.SorobanTransactionData }) => {
+        const { extendTo } = (op.body as xdr.OperationBodyExtendFootprintTtl).extendFootprintTtlOp;
+        paid.push({ extendTo, entries: o.data.resources.footprint.readOnly.length });
+        return { ok: true, hash: '' };
+      },
+    });
+    await client.extendStorage(ADDRESS, Keypair.random());
+    return paid;
+  }
+
+  it('tops everything up to 173 days, once a month is gone', async () => {
+    const month = 518_400;
+    expect(await kept(3_000_000 - month, 3_110_399)).toEqual([]);
+    expect(await kept(3_000_000 - month - 1, 3_110_399)).toEqual([{ extendTo: 3_000_000, entries: 5 }]);
+  });
+
+  it('does as much as the network allows if its limit was lowered, and does not pay every minute', async () => {
+    expect(await kept(400_000, 1_054_079)).toEqual([{ extendTo: 1_054_079, entries: 5 }]);
+    expect(await kept(1_054_000, 1_054_079)).toEqual([]);
+  });
+});
+
 describe('rehearse', () => {
   const plan = samplePlan();
   const tx = buildArmTx(

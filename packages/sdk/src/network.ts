@@ -1,7 +1,7 @@
 import { Asset, Networks } from '@stellar/stellar-sdk';
 
 export interface Network {
-  name: 'testnet' | 'mainnet';
+  name: 'testnet' | 'mainnet' | 'private';
   passphrase: string;
   rpcUrl: string;
   horizonUrl: string;
@@ -11,7 +11,7 @@ export interface Network {
   wasmHash: string;
   /** Circle's USDC issuer. */
   usdcIssuer: string;
-  /** Gives free test money. Testnet only. */
+  /** Gives free test money. Not on mainnet. */
   friendbotUrl?: string;
 }
 

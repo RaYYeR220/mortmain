@@ -2,6 +2,7 @@
 target/
 node_modules/
 proof/last-run.json
+proof/last-future-run.json
 dist/
 *.tsbuildinfo
 test_snapshots/
