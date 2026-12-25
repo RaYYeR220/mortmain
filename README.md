@@ -1,0 +1,153 @@
+# Mortmain
+
+**A deposit address for a passkey wallet that no one holds the key to. It is built to run for 100 years, and an exchange can pay it like any other account.**
+
+An exchange can only withdraw to a classic Stellar account, a `G…` address. A passkey wallet is a contract, a `C…` address. So the person with the safest and simplest wallet on Stellar cannot withdraw to it.
+
+Every known way around this has a catch: the address expires, or everybody's money goes through one shared account, or a company keeps a key for each user. Mortmain gives the wallet a `G…` address of its own. It belongs to nobody, it can send money to that one wallet and nowhere else, and any stranger can keep it running.
+
+*Mortmain* is an old legal word for property that can never change hands: "dead hand".
+
+<!-- proof -->
+**57 of 57 claims held** in the recorded run (2026-12-25, 95 seconds). [Every claim with its transaction](proof/README.md).
+<!-- /proof -->
+
+## Run it
+
+Node 22.12 or newer. No keys, no accounts, no configuration.
+
+```sh
+git clone https://github.com/RaYYeR220/mortmain && cd mortmain
+npm ci && npm run prove
+```
+
+`prove` makes its own accounts on Stellar testnet and checks every claim in this file against the live network, attacks included, in about 100 seconds. It exits with 1 if a single one does not hold.
+
+<!-- demo -->
+## Take the money
+
+This is the secret key of a deposit address on testnet, [`GBUQ2G…TKHFVY`](https://stellar.expert/explorer/testnet/account/GBUQ2GLZEWDCRIP7GKYJGK3NH2RIHYYWFL5TUPOOJA7UGBH7XBTKHFVY). Try to spend 1 XLM from it with the official [Stellar CLI](https://developers.stellar.org/docs/tools/cli):
+
+```sh
+stellar tx new payment --network testnet --amount 10000000 \
+  --source-account SCUXY7IT5TPU4VN6XYVP4QGAFKORCBO6XSPC4BR6UQHZ436G4F3YEGJG \
+  --destination GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR
+```
+
+```
+error: transaction submission failed: TxBadAuth
+```
+
+Then see what the address is: `npx mortmain audit GBUQ2GLZEWDCRIP7GKYJGK3NH2RIHYYWFL5TUPOOJA7UGBH7XBTKHFVY`.
+<!-- /demo -->
+
+## Who it is for
+
+- **Wallet teams** whose users have passkeys instead of seed phrases. One call gives a user an address to paste into an exchange's withdrawal page.
+- **Their users**, who get to skip the "first create a second wallet" step.
+- **Exchanges and ramps** have nothing to do. The address is an ordinary account to them.
+
+It also works the other way. An exchange tells people apart by a memo, and a contract wallet cannot attach one. `mortmain send` pays the exchange through a one-time account that carries the memo, then deletes itself. If the exchange cannot take the payment, the money goes back to the wallet.
+
+## Use it
+
+<!-- example -->
+```ts
+// Opens a deposit address for a wallet, lets somebody pay it, and delivers the money.
+//   npx tsx examples/deposit-address.ts
+import { randomBytes } from 'node:crypto';
+import { Asset, Operation, StrKey } from '@stellar/stellar-sdk';
+import { Client, TESTNET, audit, openAddress, sweepAll } from 'mortmain-sdk';
+
+const client = new Client(TESTNET);
+const payer = await client.throwawayAccount();
+// Your user's smart wallet. It may not be deployed yet; any C-address works.
+const wallet = StrKey.encodeContract(randomBytes(32));
+
+const { address, chain } = await openAddress(client, { to: wallet, assets: [Asset.native()], funder: payer });
+console.log(`give this to the exchange  ${address}`);
+console.log(`audit                      ${(await audit(client, address)).verdict}`);
+
+// The exchange pays it like any other account.
+await client.send(payer, [Operation.payment({ destination: address, asset: Asset.native(), amount: '25' })]);
+// Then anyone at all can push the money to the wallet.
+await sweepAll(client, chain, payer);
+console.log(`the wallet received        ${Number(await client.balance(wallet, Asset.native())) / 1e7} XLM`);
+```
+<!-- /example -->
+
+The same from a terminal. `npm link -w packages/cli` puts `mortmain` on your PATH, and also makes it a plugin of the official CLI: `stellar mortmain audit G…`.
+
+```sh
+mortmain new --to C…                        # open an address for this wallet
+mortmain audit G…                           # check every guarantee against the network
+mortmain keep G…                            # renew and deliver, again and again
+mortmain send --from C… --to G… --amount 5 --memo 123456
+```
+
+## How it works
+
+```mermaid
+flowchart LR
+  X[Exchange] -- ordinary payment --> G["Deposit address G…<br/>key weight 0"]
+  G -- allowance --> F[Forwarder contract<br/>no admin, no upgrades]
+  A((Anyone)) -. deliver .-> F
+  F -- only destination --> C["Passkey wallet C…"]
+  A -. renew every 80 days .-> G
+```
+
+1. **Born without an owner.** One transaction creates the account, adds its trustlines and sets the weight of its own key to 0. From then on the network refuses everything signed with that key.
+2. **It still can do one thing.** An account may name a transaction in advance by its hash and accept it later without a signature. The birth transaction names exactly two: the first renewal and the link after it.
+3. **A renewal** gives the forwarder contract an allowance over the address. Stellar allowances end after 180 days at most, so each link also names the next one. 456 links, one every 80 days, make 100 years.
+4. **Nobody has to store anything.** All 456 links follow from public data on the ledger. Anyone can recompute them, submit the one that is due, and check that nothing else was ever allowed.
+5. **The forwarder** knows one wallet for each address and can never be told another. Anyone may press the button, and pays a fee of about 0.01 XLM for it.
+
+The exact construction, enough to write a second implementation from, is in [SPEC.md](SPEC.md).
+
+## Why not something simpler
+
+| | Works on today's network | No expiry | No pooled funds | No key held for the user |
+|---|---|---|---|---|
+| Burner address with an allowance | yes | **no**, 180 days | yes | yes |
+| Shared account with memos | yes | yes | **no** | **no** |
+| One account per user, run by a service | yes | yes | yes | **no** |
+| Contract signers for classic accounts ([CAP-72](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0072.md)) | **no**, needs a protocol change | yes | yes | yes |
+| Mortmain | yes | 100 years | yes | yes |
+
+The last-but-one row is what Stellar's own developers are discussing in [#1763](https://github.com/orgs/stellar/discussions/1763). The goal there: "The wallet gets a permanent deposit address with no key to hold, no expiry, and no exchange change." Mortmain reaches it on Protocol 30 as it is, except that 100 years is not forever.
+
+Their overview of the options names one main concern about such addresses: ["Trust in whoever sets them up"](https://github.com/oceans404/smart-wallet-interop/blob/main/solutions/receive/README.md). That concern is right. A dishonest creator can hide a permission from before the birth, and `npm run prove` carries out that theft for real. `audit` reads the address's whole history and refuses it.
+
+## What is real and what is not
+
+- Every claim runs on Stellar testnet with real transactions. Nothing is mocked.
+- The dollars are Circle's testnet USDC, bought on the testnet exchange. If none are for sale that day, the proof says so and makes its own token.
+- The wallet in the round trip is an [OpenZeppelin smart account](https://github.com/OpenZeppelin/stellar-contracts), signed for by a passkey. In the proof the passkey is made in software.
+- **The "exchange" is an ordinary testnet account.** No real exchange took part.
+- Missed renewals are shown on a schedule of 4 ledgers instead of 80 days. The rules are the same; only the numbers in the plan differ. Attacks run against the real 100-year schedule.
+
+Every statement with its evidence, and the list of what we do not claim: [CLAIMS.md](CLAIMS.md).
+
+## Limits
+
+- **The chain is fixed at birth.** A future protocol change could make its later links too expensive or invalid. The margins are wide (2 to 4 times the resources, 23 times the fee) and lower limits on lifetimes are planned for, but this is a margin, not a guarantee. An optional recovery key exists for this case. It is off by default, and every audit shows it.
+- **Somebody has to press the button.** Missing one renewal changes nothing. After two in a row deliveries pause, and the money waits until anyone catches up.
+- **The reserve stays for good:** 4 XLM for an address that takes USDC.
+- **Only tokens chosen at birth** can be received, up to five.
+- **Not audited by a third party.** What we attacked and what can go wrong is in [SECURITY.md](SECURITY.md).
+
+One thing we got wrong first: the first version paid for storage inside every renewal. That cost about 12 XLM each time, and the fixed limits failed on the live network. Deliveries pay for it now, a little at a time.
+
+## What is in here
+
+| | |
+|---|---|
+| [`contracts/forwarder`](contracts/forwarder/src/lib.rs) | The contract, about 120 lines |
+| [`packages/sdk`](packages/sdk/src) | Open, audit, renew, deliver, send |
+| [`packages/cli`](packages/cli/src) | `mortmain`, also a Stellar CLI plugin |
+| [`prove`](prove/lanes.ts) | The live proof |
+| [`SPEC.md`](SPEC.md), [`vectors`](packages/sdk/vectors/v1.json) | The construction, with test vectors |
+
+Tests, builds and the rules of the code are in [AGENTS.md](AGENTS.md). Everything here was written for Stellar Hacks: Full Orbit, starting on 25 December 2026.
+
+MIT licensed.

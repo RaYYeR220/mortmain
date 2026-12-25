@@ -1,34 +1,38 @@
-// Opens a testnet address on the real 100-year schedule, pays it like an exchange
-// would, leaves some money on it and prints its secret key.
+// Opens the public demo address on testnet, on the real 100-year schedule, pays it
+// 50 USDC, delivers half and leaves the rest there. Writes proof/demo.json, which
+// holds the address's secret key: publishing it is the point.
 import { randomBytes } from 'node:crypto';
-import { Asset, Keypair, Operation, StrKey } from '@stellar/stellar-sdk';
-import { Client, TESTNET, audit, buildBirth, deriveChain, due, newPlan } from 'mortmain-sdk';
+import { writeFileSync } from 'node:fs';
+import { Asset, Operation, StrKey } from '@stellar/stellar-sdk';
+import { Client, TESTNET, audit, openAddress, usdc, type Receipt } from 'mortmain-sdk';
 
-const net = TESTNET;
-const client = new Client(net);
+const client = new Client(TESTNET);
+const funder = await client.throwawayAccount();
+const dollar = usdc(TESTNET);
 const wallet = process.argv[2] ?? StrKey.encodeContract(randomBytes(32));
-const [payer, born] = [Keypair.random(), Keypair.random()];
-await fetch(`https://friendbot.stellar.org/?addr=${payer.publicKey()}`);
-const usdc = new Asset('USDC', 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5');
-const assets = [usdc, Asset.native()];
-const address = born.publicKey();
 
-const plan = newPlan({ net, latestLedger: await client.latestLedger(), to: wallet, assets });
-const chain = deriveChain({ passphrase: net.passphrase, forwarder: net.forwarder, wasmHash: net.wasmHash, address, plan });
-const birth = buildBirth({ net, funder: await client.rpc.getAccount(payer.publicKey()), address, assets, plan, chain });
-birth.sign(payer, born);
-const receipts = { birth: await client.submit(birth), armed: undefined as unknown, paid: undefined as unknown, delivered: undefined as unknown, left: undefined as unknown };
-for (const step of due(chain, (await client.account(address))!.sequence, await client.latestLedger())) {
-  receipts.armed = await client.sponsor(step.tx, payer);
+function ok(receipt: Receipt): string {
+  if (!receipt.ok) throw new Error(`${receipt.hash} ended as ${receipt.code}`);
+  return receipt.hash;
 }
-const pay = (amount: string) => Operation.payment({ destination: address, asset: usdc, amount });
-receipts.paid = await client.send(payer, [
-  Operation.changeTrust({ asset: usdc }),
-  Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: '1000', destination: payer.publicKey(), destAsset: usdc, destAmount: '50' }),
-  pay('25'),
-]);
-receipts.delivered = await client.sweep(address, plan.tokens[0]!, payer);
-receipts.left = await client.send(payer, [pay('25')]);
-const report = await audit(client, address);
-const text = (_: string, v: unknown) => (typeof v === 'bigint' ? String(v) : v);
-console.log(JSON.stringify({ address, secret: born.secret(), wallet, digest: chain.digest, receipts, report }, text, 2));
+
+const { address, deadKey, receipts } = await openAddress(client, { to: wallet, assets: [dollar, Asset.native()], funder });
+const born = ok(receipts[0]!.receipt);
+ok(receipts.at(-1)!.receipt);
+
+const pay = Operation.payment({ destination: address, asset: dollar, amount: '25' });
+const paid = ok(await client.send(funder, [
+  Operation.changeTrust({ asset: dollar }),
+  Operation.pathPaymentStrictReceive({
+    sendAsset: Asset.native(), sendMax: '2000', destination: funder.publicKey(), destAsset: dollar, destAmount: '50',
+  }),
+  pay,
+]));
+const delivered = ok(await client.sweep(address, dollar.contractId(TESTNET.passphrase), funder));
+ok(await client.send(funder, [pay]));
+
+const { verdict } = await audit(client, address);
+if (verdict !== 'sound') throw new Error(`The audit says ${verdict}.`);
+const demo = { network: TESTNET.name, forwarder: TESTNET.forwarder, address, deadKey, wallet, born, paid, delivered };
+writeFileSync(new URL('../proof/demo.json', import.meta.url), `${JSON.stringify(demo, null, 2)}\n`);
+console.log(demo);

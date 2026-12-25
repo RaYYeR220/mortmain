@@ -1,4 +1,5 @@
-// Writes the recorded proof into the documents, so that no number is typed by hand.
+// Writes the recorded proof, the demo address and the example into the documents, so
+// that nothing in them is typed by hand.
 //   npx tsx scripts/render-proof.ts          updates README.md and proof/README.md
 //   npx tsx scripts/render-proof.ts --check  fails if either is out of date
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -14,9 +15,17 @@ interface Recorded {
   claims: Claim[];
 }
 
+interface Demo {
+  forwarder: string;
+  address: string;
+  deadKey: string;
+  born: string;
+}
+
 const file = (path: string) => new URL(`../${path}`, import.meta.url);
 const read = (path: string) => readFileSync(file(path), 'utf8').replaceAll('\r\n', '\n');
 const proof: Recorded = JSON.parse(read('proof/recorded.json'));
+const demo: Demo = JSON.parse(read('proof/demo.json'));
 const day = proof.date.slice(0, 10);
 const total = proof.passed + proof.missed;
 const withTx = proof.claims.filter((c) => c.tx).length;
@@ -52,7 +61,36 @@ A failure code such as \`tx_bad_auth\` is a pass: that action had to be refused,
 ${lanes.join('\n')}`;
 
 const summary = `**${proof.passed} of ${total} claims held** in the recorded run (${day}, ${proof.seconds} seconds). [Every claim with its transaction](proof/README.md).`;
-const readme = read('README.md').replace(/(<!-- proof -->\n)[\s\S]*?(\n<!-- \/proof -->)/, `$1${summary}$2`);
+
+// Any funded account will do as the thief's. Friendbot's is always there.
+const FRIENDBOT = 'GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR';
+const theft = `## Take the money
+
+This is the secret key of a deposit address on testnet, [\`${demo.address.slice(0, 6)}…${demo.address.slice(-6)}\`](https://stellar.expert/explorer/testnet/account/${demo.address}). Try to spend 1 XLM from it with the official [Stellar CLI](https://developers.stellar.org/docs/tools/cli):
+
+\`\`\`sh
+stellar tx new payment --network testnet --amount 10000000 \\
+  --source-account ${demo.deadKey} \\
+  --destination ${FRIENDBOT}
+\`\`\`
+
+\`\`\`
+error: transaction submission failed: TxBadAuth
+\`\`\`
+
+Then see what the address is: \`npx mortmain audit ${demo.address}\`.`;
+
+const example = `\`\`\`ts\n${read('examples/deposit-address.ts').trimEnd()}\n\`\`\``;
+const fill = (text: string, name: string, content: string) => {
+  const [start, end] = [`<!-- ${name} -->\n`, `<!-- /${name} -->`];
+  const [from, to] = [text.indexOf(start), text.indexOf(end)];
+  if (from < 0 || to < from) throw new Error(`README.md has no place for "${name}".`);
+  return `${text.slice(0, from + start.length)}${content}\n${text.slice(to)}`;
+};
+const readme = Object.entries({ proof: summary, demo: theft, example }).reduce(
+  (text, [name, content]) => fill(text, name, content),
+  read('README.md'),
+);
 
 const outputs = { 'README.md': readme, 'proof/README.md': page };
 if (process.argv.includes('--check')) {
