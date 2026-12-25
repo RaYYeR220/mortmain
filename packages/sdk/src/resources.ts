@@ -1,6 +1,6 @@
 import { Address, Contract, SorobanDataBuilder, nativeToScVal, xdr } from '@stellar/stellar-sdk';
 
-/** Paid by whoever sponsors a renewal; the unused part is refunded. Roughly 50 times today's price. */
+/** Paid by whoever sponsors a renewal; the unused part is refunded. More than 20 times today's price. */
 export const ARM_RESOURCE_FEE = 50_000_000;
 
 const symbol = (s: string) => nativeToScVal(s, { type: 'symbol' });

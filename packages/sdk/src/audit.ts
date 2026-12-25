@@ -204,7 +204,7 @@ export function judge(net: Network, facts: ChainFacts): AuditReport {
     return a && a.amount > 0n && a.until >= ledger ? a.until : 0;
   });
   const armedUntil = Math.min(...untils);
-  const renewable = chain?.links.some((l) => BigInt(l.armTx.sequence) > account.sequence) ?? false;
+  const renewable = chain?.links.some((l) => BigInt(l.armTx.sequence) > account.sequence && l.until > ledger) ?? false;
   check(
     'allowance-live',
     'Deliveries work right now',

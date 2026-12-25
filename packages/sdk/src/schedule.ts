@@ -19,7 +19,7 @@ export function openLink(chain: Chain, ledger: number): number {
  *
  * After missed renewals the signer transactions still have to run one by one,
  * because each one unlocks the next. The allowances in between are skipped:
- * only the newest one matters.
+ * only the newest one matters. One that has already run out is never asked for.
  */
 export function due(chain: Chain, sequence: bigint, ledger: number): Step[] {
   const last = openLink(chain, ledger);
@@ -30,8 +30,8 @@ export function due(chain: Chain, sequence: bigint, ledger: number): Step[] {
   for (const { index, signerTx } of chain.links.slice(1, last + 1)) {
     if (signerTx && pending(signerTx)) steps.push({ kind: 'signer', link: index, tx: signerTx });
   }
-  const { armTx } = chain.links[last]!;
-  if (pending(armTx)) steps.push({ kind: 'arm', link: last, tx: armTx });
+  const { armTx, until } = chain.links[last]!;
+  if (until > ledger && pending(armTx)) steps.push({ kind: 'arm', link: last, tx: armTx });
   return steps;
 }
 

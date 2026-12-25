@@ -32,8 +32,12 @@ describe('due', () => {
   });
 
   it('ends with the last link', () => {
-    expect(at(14, 9_999)).toEqual([]);
-    expect(at(13, 9_999)).toEqual(['arm 6']);
+    expect(at(13, 1_084)).toEqual(['arm 6']);
+    expect(at(14, 1_084)).toEqual([]);
+  });
+
+  it('does not waste a fee on an allowance that already ran out', () => {
+    expect(at(13, 1_085)).toEqual([]);
   });
 });
 
