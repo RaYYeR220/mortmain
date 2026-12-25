@@ -1,0 +1,142 @@
+import { describe, expect, it } from 'vitest';
+import { Account, Asset, MuxedAccount, type Operation } from '@stellar/stellar-sdk';
+import {
+  COURIER_WINDOW,
+  CourierError,
+  buildCourierBirth,
+  deriveCourier,
+  randomSalt,
+  type CourierInput,
+} from '../src/courier.js';
+import { hashOf } from '../src/derive.js';
+import { TESTNET } from '../src/network.js';
+import { PlanError, validatePlan } from '../src/plan.js';
+import { ADDRESS, FORWARDER, RECOVERY, USDC, WALLET, WASM } from './fixtures.js';
+
+const net = { ...TESTNET, forwarder: FORWARDER, wasmHash: WASM };
+const EXCHANGE = USDC.issuer!;
+const input = (change: Partial<CourierInput> = {}): CourierInput => ({
+  net,
+  funder: RECOVERY,
+  address: ADDRESS,
+  wallet: WALLET,
+  exchange: EXCHANGE,
+  memo: { type: 'text', value: '1048576' },
+  asset: USDC,
+  amount: 250_000_000n,
+  start: 6_000_000,
+  salt: 42n,
+  ...change,
+});
+const types = (tx: { operations: { type: string }[] }) => tx.operations.map((op) => op.type);
+const all = (i: CourierInput) => {
+  const { deliver, payOnly, refund, close } = deriveCourier(i);
+  return [deliver, payOnly, refund, ...(close ? [close] : [])].map(hashOf);
+};
+
+describe('deriveCourier', () => {
+  it('is the same for the same input', () => {
+    expect(all(input())).toEqual(all(input()));
+    expect(new Set(all(input())).size).toBe(4);
+  });
+
+  it('commits to amount, memo, exchange, wallet and salt', () => {
+    const [deliver, payOnly, refund] = all(input());
+    for (const change of [
+      { amount: 250_000_001n },
+      { memo: { type: 'text', value: '1048577' } as const },
+      { memo: { type: 'id', value: '1048576' } as const },
+      { exchange: ADDRESS },
+      { salt: 43n },
+    ]) {
+      const other = all(input(change));
+      expect(other[0]).not.toBe(deliver);
+      expect(other[1]).not.toBe(payOnly);
+    }
+    expect(all(input({ wallet: USDC.contractId(net.passphrase) }))[2]).not.toBe(refund);
+  });
+
+  it('pays, closes and deletes itself in one transaction that costs the courier nothing', () => {
+    const c = deriveCourier(input());
+    expect(types(c.deliver)).toEqual(['payment', 'changeTrust', 'accountMerge']);
+    expect(types(c.payOnly)).toEqual(['payment']);
+    expect(types(c.close!)).toEqual(['changeTrust', 'accountMerge']);
+    expect((c.deliver.operations[2] as Operation.AccountMerge).destination).toBe(RECOVERY);
+    expect(c.deliver.operations[0]).toMatchObject({ destination: EXCHANGE, amount: '25.0000000' });
+    expect(new TextDecoder().decode(c.deliver.memo.value as Uint8Array)).toBe('1048576');
+    expect([c.deliver, c.payOnly, c.close!].map((tx) => tx.fee)).toEqual(['0', '0', '0']);
+  });
+
+  it('can only be deleted once its sequence number is in the past', () => {
+    const c = deriveCourier(input());
+    for (const tx of [c.deliver, c.close!]) {
+      expect(BigInt(tx.sequence)).toBeLessThan(BigInt(tx.ledgerBounds!.minLedger) << 32n);
+    }
+    expect(BigInt(c.plan.base) >> 32n).toBe(BigInt(6_000_000 + COURIER_WINDOW));
+  });
+
+  it('sends undelivered money back to the wallet and nowhere else', () => {
+    const { plan, refund, deliver, payOnly } = deriveCourier(input());
+    expect(plan.to).toBe(WALLET);
+    expect(() => validatePlan(plan, FORWARDER)).not.toThrow();
+    expect(BigInt(refund.sequence)).toBeGreaterThan(BigInt(payOnly.sequence));
+    expect(BigInt(payOnly.sequence)).toBeGreaterThan(BigInt(deliver.sequence));
+  });
+
+  it('never lets the funder close an XLM courier, which could still hold money', () => {
+    const c = deriveCourier(input({ asset: Asset.native() }));
+    expect(c.close).toBeUndefined();
+    expect(types(c.deliver)).toEqual(['payment', 'accountMerge']);
+    expect(c.plan.floor).toBe(25_000_000n);
+  });
+
+  it('accepts a salt larger than the sequence number', () => {
+    expect(() => deriveCourier(input({ start: 10, salt: (1n << 53n) - 1n }))).not.toThrow();
+  });
+});
+
+describe('buildCourierBirth', () => {
+  it('trusts exactly the four transactions and kills the key', () => {
+    const c = deriveCourier(input());
+    const tx = buildCourierBirth(c, new Account(RECOVERY, '5'));
+    expect(types(tx)).toEqual(['createAccount', 'changeTrust', 'bumpSequence', ...Array(5).fill('setOptions')]);
+    expect(tx.operations.at(-1)).toMatchObject({ masterWeight: 0 });
+    expect(tx.ledgerBounds!.maxLedger).toBe(6_000_006);
+  });
+});
+
+describe('bad input', () => {
+  const muxed = new MuxedAccount(new Account(EXCHANGE, '0'), '7').accountId();
+  const cases: [string, Partial<CourierInput>][] = [
+    ['exchange_is_contract', { exchange: WALLET }],
+    ['exchange_malformed', { exchange: `${EXCHANGE.slice(0, -1)}B` }],
+    ['memo_too_long', { memo: { type: 'text', value: 'é'.repeat(15) } }],
+    ['memo_not_a_number', { memo: { type: 'id', value: '12a' } }],
+    ['memo_not_a_number', { memo: { type: 'id', value: String(1n << 64n) } }],
+    ['memo_with_muxed', { exchange: muxed }],
+    ['amount_not_positive', { amount: 0n }],
+    ['refund_too_early', { refundAfter: COURIER_WINDOW }],
+  ];
+  it.each(cases)('%s', (code, change) => {
+    const error = (() => { try { deriveCourier(input(change)); } catch (e) { return e; } return undefined; })();
+    expect(error).toBeInstanceOf(CourierError);
+    expect((error as CourierError).code).toBe(code);
+  });
+
+  it('takes an M-address without a memo', () => {
+    const { memo: _, ...rest } = input({ exchange: muxed });
+    expect(deriveCourier(rest).deliver.operations[0]).toMatchObject({ destination: muxed });
+  });
+
+  it('refuses a classic wallet', () => {
+    expect(() => deriveCourier(input({ wallet: ADDRESS }))).toThrow(PlanError);
+  });
+});
+
+describe('randomSalt', () => {
+  it('fits 53 bits and does not repeat', () => {
+    const salts = Array.from({ length: 200 }, randomSalt);
+    expect(salts.every((s) => s >= 0n && s < 1n << 53n)).toBe(true);
+    expect(new Set(salts).size).toBe(200);
+  });
+});

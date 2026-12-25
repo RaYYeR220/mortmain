@@ -1,7 +1,8 @@
-import { Asset, StrKey, TransactionBuilder, scValToNative, xdr } from '@stellar/stellar-sdk';
+import { Asset, StrKey, scValToNative, xdr } from '@stellar/stellar-sdk';
+import { birthOperations } from './birth.js';
 import type { AccountView, Client } from './client.js';
-import { deriveChain, toHex, type Chain } from './derive.js';
-import { bornClean, type History } from './history.js';
+import { deriveChain, hashOf, toHex, type Chain } from './derive.js';
+import { bornClean, horizon, readHistory, type History } from './history.js';
 import type { Network } from './network.js';
 import { PlanError, type Plan } from './plan.js';
 import { allowanceKey, codeKey, instanceKey } from './resources.js';
@@ -232,7 +233,15 @@ export function judge(net: Network, facts: ChainFacts): AuditReport {
       const line = facts.trustlines?.find((t) => t.token === token);
       return line && new Asset(line.code, line.issuer);
     });
-    const { status, detail } = bornClean({ history: facts.history, ledger, address, assets, chain });
+    const known = chain.links.flatMap((l) => (l.signerTx ? [l.signerTx, l.armTx] : [l.armTx]));
+    const { status, detail } = bornClean({
+      history: facts.history,
+      ledger,
+      address,
+      passphrase: net.passphrase,
+      birth: assets.every((a) => a !== undefined) ? birthOperations(address, assets as Asset[], plan, chain) : undefined,
+      known: new Set(known.map(hashOf)),
+    });
     check('born-clean', 'Its key was never usable', status, detail);
   }
 
@@ -273,46 +282,6 @@ interface HorizonAccount {
     is_authorized?: boolean;
     is_clawback_enabled?: boolean;
   }[];
-}
-
-interface HorizonPage {
-  _embedded: { records: { hash: string; ledger: number; envelope_xdr: string; paging_token: string }[] };
-}
-
-const PAGE = 200;
-const MAX_PAGES = 10;
-
-/** Reads from the history server; `undefined` when it cannot answer, so checks report `unknown`. */
-async function horizon<T>(net: Network, path: string): Promise<T | undefined> {
-  try {
-    const response = await fetch(`${net.horizonUrl}${path}`);
-    return response.ok ? ((await response.json()) as T) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** Reads the past of an address up to its creation, or up to `MAX_PAGES` pages. */
-async function readHistory(net: Network, address: string): Promise<History | undefined> {
-  const root = await horizon<{ history_elder_ledger: number }>(net, '/');
-  if (!root) return undefined;
-  const past: History = { transactions: [], complete: false, elderLedger: root.history_elder_ledger };
-  let cursor = '';
-  for (let page = 0; page < MAX_PAGES; page++) {
-    const path = `/accounts/${address}/transactions?order=asc&limit=${PAGE}&cursor=${cursor}`;
-    const records = (await horizon<HorizonPage>(net, path))?._embedded.records;
-    if (!records) return undefined;
-    for (const { hash, ledger, envelope_xdr: envelope } of records) {
-      past.transactions.push({ hash, ledger, envelope });
-      const { operations } = TransactionBuilder.fromXDR(envelope, net.passphrase);
-      if (operations.some((op) => op.type === 'createAccount' && op.destination === address)) {
-        return { ...past, complete: true };
-      }
-    }
-    if (records.length < PAGE) return { ...past, complete: true };
-    cursor = records[records.length - 1]!.paging_token;
-  }
-  return past;
 }
 
 export async function readFacts(client: Client, address: string): Promise<ChainFacts> {

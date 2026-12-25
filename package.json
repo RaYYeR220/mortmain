@@ -3,11 +3,12 @@
   "private": true,
   "type": "module",
   "engines": { "node": ">=22.12" },
-  "workspaces": ["packages/*"],
+  "workspaces": ["packages/sdk", "packages/cli"],
   "scripts": {
     "prepare": "npm run build",
     "build": "npm run build --workspaces --if-present",
     "test": "vitest run",
+    "prove": "tsx prove/index.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "devDependencies": {

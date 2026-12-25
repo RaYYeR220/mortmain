@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vitest';
+import { run } from '../src/commands.js';
+import { amountText, parseAmount } from '../src/output.js';
+
+const WALLET = 'CCLCHXWYTSBLVEXNR6Z57Q6WNRHKZVPMGRHLX6E466MAP3HEATHFH42Q';
+const CLASSIC = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+/** A key that never held anything, so a test that reached the network would fail. */
+const PAYER = 'SDHOAMBNLGCE2MV5ZKIVZAQD3VCLGP53P3OBSBI6UN5L5XZI5TKHFQL4';
+
+async function cli(args: string, env: NodeJS.ProcessEnv = { MORTMAIN_PAYER: PAYER }) {
+  let out = '';
+  let err = '';
+  const code = await run(args.split(' ').filter(Boolean), {
+    out: (t) => { out += t; },
+    err: (t) => { err += t; },
+    env,
+  });
+  return { code, out, err };
+}
+
+describe('help', () => {
+  it('names every command', async () => {
+    const { code, out } = await cli('--help');
+    expect(code).toBe(0);
+    for (const name of ['new', 'audit', 'derive', 'renew', 'sweep', 'keep', 'send', 'resume']) {
+      expect(out).toMatch(new RegExp(`^  ${name} `, 'm'));
+    }
+  });
+
+  it('counts a missing command as wrong usage', async () => {
+    expect((await cli('')).code).toBe(2);
+  });
+});
+
+describe('wrong usage exits 2 and says why, before touching the network', () => {
+  const cases: [string, RegExp][] = [
+    ['fly', /no command "fly"/],
+    ['constructor', /no command "constructor"/],
+    ['audit', /G-address is missing/],
+    [`audit ${WALLET}`, /not a valid G-address/],
+    [`audit ${CLASSIC.slice(0, -1)}4`, /not a valid G-address/],
+    [`audit ${CLASSIC} ${CLASSIC}`, /Too many arguments/],
+    [`audit ${CLASSIC} --network futurenet`, /not a network/],
+    ['new', /--to is missing/],
+    [`new --to ${WALLET} --colour red`, /--colour/],
+    [`send --to ${CLASSIC} --from ${WALLET}`, /--amount is missing/],
+    [`send --to ${CLASSIC} --from ${WALLET} --amount 1.23456789`, /not an amount/],
+    [`send --to ${CLASSIC} --from ${WALLET} --amount 1 --memo a --memo-id 1`, /either --memo or --memo-id/],
+    [`keep ${CLASSIC} --interval 0`, /whole number above zero/],
+  ];
+  it.each(cases)('%s', async (args, message) => {
+    const { code, err } = await cli(args);
+    expect(err).toMatch(message);
+    expect(code).toBe(2);
+  });
+
+  it('never repeats a malformed payer key', async () => {
+    const { code, err, out } = await cli(`renew ${CLASSIC}`, { MORTMAIN_PAYER: `${PAYER}X` });
+    expect(code).toBeGreaterThan(0);
+    expect(out + err).not.toContain(PAYER);
+  });
+});
+
+describe('amounts', () => {
+  it.each([['25', 250_000_000n], ['0.0000001', 1n], ['1.5', 15_000_000n], ['1000000', 10_000_000_000_000n]])(
+    'reads and prints %s',
+    (text, stroops) => {
+      expect(parseAmount(text)).toBe(stroops);
+      expect(amountText(stroops)).toBe(text);
+    },
+  );
+  it.each(['', '-1', '1,5', '1e3', '.5', '1.', '0x10', '1.00000001'])('refuses "%s"', (text) => {
+    expect(parseAmount(text)).toBeUndefined();
+  });
+});

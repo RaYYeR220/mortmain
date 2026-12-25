@@ -7,3 +7,5 @@ export * from './schedule.js';
 export * from './client.js';
 export * from './history.js';
 export * from './audit.js';
+export * from './address.js';
+export * from './courier.js';

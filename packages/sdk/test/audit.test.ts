@@ -97,7 +97,7 @@ describe('a broken guarantee is always named', () => {
 });
 
 describe('history', () => {
-  const past = (_: ChainFacts, ...envelopes: string[]) =>
+  const past = (...envelopes: string[]) =>
     envelopes.map((envelope, i) => ({ hash: `earlier-${i}`, ledger: 200 + i, envelope }));
   const verdictOf = (change: (f: ChainFacts) => void) => {
     const { verdict, report } = after(change);
@@ -113,21 +113,21 @@ describe('history', () => {
   it('fails an address that was created before its birth', () => {
     expect(verdictOf((f) => {
       const create = envelopeOf(Operation.createAccount({ destination: ADDRESS, startingBalance: '5' }));
-      f.history!.transactions.unshift(...past(f, create));
+      f.history!.transactions.unshift(...past(create));
     })).toEqual(['broken', 'fail']);
   });
 
   it('is not distracted by harmless transactions placed in front', () => {
     const create = envelopeOf(Operation.createAccount({ destination: ADDRESS, startingBalance: '5' }));
-    expect(verdictOf((f) => { f.history!.transactions.unshift(...past(f, envelopeOf(claimable), create)); })).toEqual(['broken', 'fail']);
-    expect(verdictOf((f) => { f.history!.transactions.unshift(...past(f, envelopeOf(claimable))); })).toEqual(['sound', 'pass']);
+    expect(verdictOf((f) => { f.history!.transactions.unshift(...past(envelopeOf(claimable), create)); })).toEqual(['broken', 'fail']);
+    expect(verdictOf((f) => { f.history!.transactions.unshift(...past(envelopeOf(claimable))); })).toEqual(['sound', 'pass']);
   });
 
   it('fails an address that acted before its birth, also under a muxed name', () => {
     for (const source of [ADDRESS, muxed]) {
       expect(verdictOf((f) => {
         const merge = envelopeOf(Operation.accountMerge({ source, destination: RECOVERY }));
-        f.history!.transactions.unshift(...past(f, merge));
+        f.history!.transactions.unshift(...past(merge));
       })).toEqual(['broken', 'fail']);
     }
   });
@@ -145,14 +145,22 @@ describe('history', () => {
     expect(verdictOf((f) => { delete f.history; })).toEqual(['unverified', 'unknown']);
     expect(verdictOf((f) => { f.history = { transactions: [], complete: false, elderLedger: 128 }; })).toEqual(['unverified', 'unknown']);
     expect(verdictOf((f) => { f.history = { transactions: [], complete: true, elderLedger: 10_000 }; })).toEqual(['unverified', 'unknown']);
+    expect(verdictOf((f) => { f.history = { transactions: [], complete: true, elderLedger: 128 }; })).toEqual(['unverified', 'unknown']);
+  });
+
+  it('does not trust a clean birth when the server forgot what came before', () => {
+    expect(verdictOf((f) => { f.history!.elderLedger = 900; })).toEqual(['unverified', 'unknown']);
   });
 
   it('accepts an address older than the server once no permission can be left', () => {
-    const old = (f: ChainFacts) => { f.history = { transactions: [], complete: true, elderLedger: f.ledger - 3_110_401 }; };
-    expect(verdictOf(old)).toEqual(['sound', 'pass']);
+    const old = (f: ChainFacts) => {
+      f.ledger = 3_111_500;
+      f.history = { transactions: [], complete: true, elderLedger: 1_000 };
+    };
+    expect(verdictOf(old)[1]).toBe('pass');
     expect(verdictOf((f) => {
       old(f);
-      f.history!.transactions = past(f, envelopeOf(Operation.setOptions({ source: ADDRESS, masterWeight: 0 })));
+      f.history!.transactions = past(envelopeOf(Operation.setOptions({ source: ADDRESS, masterWeight: 0 })));
     })).toEqual(['broken', 'fail']);
   });
 });

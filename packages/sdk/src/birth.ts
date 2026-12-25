@@ -32,25 +32,51 @@ export function newPlan(o: {
   return plan;
 }
 
-const stroopsToXlm = (stroops: bigint) =>
+export const stroopsToXlm = (stroops: bigint) =>
   `${stroops / 10_000_000n}.${String(stroops % 10_000_000n).padStart(7, '0')}`;
 
-/** The operations that open an address, in order. The audit compares history against this list. */
-export function birthOperations(address: string, assets: Asset[], plan: Plan, chain: Chain) {
-  const source = address;
-  const trust = (tx: Transaction) =>
-    Operation.setOptions({ source, signer: { preAuthTx: tx.hash(), weight: 1 } });
-  const first = chain.links[0]!;
-  const second = chain.links[1]?.signerTx;
+/**
+ * The operations that open an account nobody can control: its only signers are the
+ * hashes of `signers`, and its own key loses all weight in the last step.
+ */
+export function keylessOperations(o: {
+  address: string;
+  balance: bigint;
+  assets: Asset[];
+  base: bigint;
+  signers: Transaction[];
+}) {
+  const source = o.address;
   return [
-    Operation.createAccount({ destination: address, startingBalance: stroopsToXlm(plan.floor) }),
-    ...assets.filter((a) => !a.isNative()).map((asset) => Operation.changeTrust({ source, asset })),
-    Operation.bumpSequence({ source, bumpTo: String(plan.base) }),
-    trust(first.armTx),
-    ...(second ? [trust(second)] : []),
-    ...(chain.exitTx ? [trust(chain.exitTx)] : []),
+    Operation.createAccount({ destination: source, startingBalance: stroopsToXlm(o.balance) }),
+    ...o.assets.filter((a) => !a.isNative()).map((asset) => Operation.changeTrust({ source, asset })),
+    Operation.bumpSequence({ source, bumpTo: String(o.base) }),
+    ...o.signers.map((tx) => Operation.setOptions({ source, signer: { preAuthTx: tx.hash(), weight: 1 } })),
     Operation.setOptions({ source, masterWeight: 0, lowThreshold: 1, medThreshold: 1, highThreshold: 1 }),
   ];
+}
+
+/** The operations that open a deposit address. The audit compares history against this list. */
+export function birthOperations(address: string, assets: Asset[], plan: Plan, chain: Chain) {
+  const signers = [chain.links[0]!.armTx, chain.links[1]?.signerTx, chain.exitTx].filter((tx) => tx !== undefined);
+  return keylessOperations({ address, balance: plan.floor, assets, base: plan.base, signers });
+}
+
+/** Wraps birth operations into a transaction that is only good until `lastLedger`. */
+export function birthTransaction(o: {
+  net: Network;
+  funder: Account;
+  operations: ReturnType<typeof keylessOperations>;
+  lastLedger: number;
+}): Transaction {
+  const builder = new TransactionBuilder(o.funder, {
+    fee: String(Number(BASE_FEE) * 100),
+    networkPassphrase: o.net.passphrase,
+  })
+    .setTimeout(0)
+    .setLedgerbounds(0, o.lastLedger);
+  for (const op of o.operations) builder.addOperation(op);
+  return builder.build();
 }
 
 /**
@@ -66,13 +92,10 @@ export function buildBirth(o: {
   plan: Plan;
   chain: Chain;
 }): Transaction {
-  const operations = birthOperations(o.address, o.assets, o.plan, o.chain);
-  const builder = new TransactionBuilder(o.funder, {
-    fee: String(Number(BASE_FEE) * 100),
-    networkPassphrase: o.net.passphrase,
-  })
-    .setTimeout(0)
-    .setLedgerbounds(0, o.plan.start + BIRTH_WINDOW);
-  for (const op of operations) builder.addOperation(op);
-  return builder.build();
+  return birthTransaction({
+    net: o.net,
+    funder: o.funder,
+    operations: birthOperations(o.address, o.assets, o.plan, o.chain),
+    lastLedger: o.plan.start + BIRTH_WINDOW,
+  });
 }

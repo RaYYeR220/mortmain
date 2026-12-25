@@ -1,5 +1,6 @@
 import {
   Address,
+  Asset,
   BASE_FEE,
   FeeBumpTransaction,
   Keypair,
@@ -59,6 +60,12 @@ export interface AccountView {
   sellingLiabilities: bigint;
 }
 
+export interface TrustlineView {
+  balance: bigint;
+  limit: bigint;
+  authorized: boolean;
+}
+
 type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 
 /** Reduces a transaction result to the one code that explains it. */
@@ -98,6 +105,15 @@ export class Client {
 
   constructor(readonly net: Network) {
     this.rpc = new rpc.Server(net.rpcUrl);
+  }
+
+  /** A new account filled with free test money. Testnet only. */
+  async throwawayAccount(): Promise<Keypair> {
+    if (!this.net.friendbotUrl) throw new Error('Free accounts exist on testnet only.');
+    const account = Keypair.random();
+    const response = await fetch(`${this.net.friendbotUrl}/?addr=${account.publicKey()}`);
+    if (!response.ok) throw new Error(`Friendbot answered ${response.status}. Try again in a minute.`);
+    return account;
   }
 
   async latestLedger(): Promise<number> {
@@ -219,6 +235,30 @@ export class Client {
     };
   }
 
+  /** What `address` holds of `asset`, in stroops. Zero when it cannot hold it. */
+  async balance(address: string, asset: Asset): Promise<bigint> {
+    if (StrKey.isValidContract(address)) {
+      const { balanceEntry } = await this.rpc.getSACBalance(address, asset, this.net.passphrase);
+      return BigInt(balanceEntry?.amount ?? 0);
+    }
+    if (asset.isNative()) return (await this.account(address))?.xlm ?? 0n;
+    return (await this.trustline(address, asset))?.balance ?? 0n;
+  }
+
+  /** The trustline of a classic account, if it has one for this asset. */
+  async trustline(address: string, asset: Asset): Promise<TrustlineView | undefined> {
+    const key = xdr.LedgerKey.trustline(
+      new xdr.LedgerKeyTrustLine({
+        accountId: Keypair.fromPublicKey(address).xdrAccountId(),
+        asset: asset.toTrustLineXdrObject(),
+      }),
+    );
+    const [entry] = (await this.rpc.getLedgerEntries(key)).entries;
+    if (!entry) return undefined;
+    const { trustLine } = entry.val as xdr.LedgerEntryDataTrustline;
+    return { balance: trustLine.balance, limit: trustLine.limit, authorized: (trustLine.flags & 1) === 1 };
+  }
+
   /** The plan the forwarder has on record for `address`, and how long the record lives. */
   async boundPlan(address: string): Promise<{ plan: Plan; liveUntil: number } | undefined> {
     const [entry] = (await this.rpc.getLedgerEntries(planKey(this.net.forwarder, address))).entries;
@@ -231,11 +271,14 @@ export class Client {
    * Keeps the forwarder and the plan of `address` in live storage for another
    * 173 days, restoring them first if they were archived. Anyone may do this.
    * Pays only for what has lost more than a month, so repeating it costs nothing.
+   *
+   * The forwarder is shared by every address and costs about 14 XLM for the full
+   * time; `record` leaves it out and extends the plan of this address alone.
    */
-  async extendStorage(address: string, payer: Keypair): Promise<Receipt> {
+  async extendStorage(address: string, payer: Keypair, scope: 'all' | 'record' = 'all'): Promise<Receipt> {
     const { forwarder, wasmHash } = this.net;
-    const all = [instanceKey(forwarder), codeKey(wasmHash), planKey(forwarder, address)];
-    const { entries, latestLedger } = await this.rpc.getLedgerEntries(...all);
+    const shared = scope === 'all' ? [instanceKey(forwarder), codeKey(wasmHash)] : [];
+    const { entries, latestLedger } = await this.rpc.getLedgerEntries(planKey(forwarder, address), ...shared);
     const left = (e: rpc.Api.LedgerEntryResult) => (e.liveUntilLedgerSeq ?? Infinity) - latestLedger;
 
     const archived = entries.filter((e) => left(e) < 0).map((e) => e.key);

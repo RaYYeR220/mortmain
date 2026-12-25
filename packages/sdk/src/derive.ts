@@ -68,18 +68,28 @@ const addSigner = (tx: Transaction) => Operation.setOptions({ signer: { preAuthT
 const dropSigner = (tx: Transaction) => Operation.setOptions({ signer: { preAuthTx: tx.hash(), weight: 0 } });
 
 /** A transaction of the address itself that opens at `opensAt` and never closes. */
-function builder(o: { address: string; passphrase: string; sequence: bigint; opensAt: number }) {
+export function addressTx(o: {
+  address: string;
+  passphrase: string;
+  sequence: bigint;
+  opensAt: number;
+  /** Lowest account sequence it accepts. Any value below the account's own works the same. */
+  minSequence?: bigint;
+}) {
   const tx = new TransactionBuilder(new Account(o.address, String(o.sequence - 1n)), {
     fee: '100',
     networkPassphrase: o.passphrase,
   })
     .setTimeout(0)
-    .setMinAccountSequence('0');
+    .setMinAccountSequence(String(o.minSequence ?? 0n));
   return o.opensAt > 0 ? tx.setLedgerbounds(o.opensAt, 0) : tx;
 }
 
 /** The `arm` call, its authorisation and its limits, built from public data alone. */
-export function buildArmTx(input: DeriveInput, o: { sequence: bigint; opensAt: number; until: number }): Transaction {
+export function buildArmTx(
+  input: DeriveInput,
+  o: { sequence: bigint; opensAt: number; until: number; minSequence?: bigint },
+): Transaction {
   const { address, forwarder, passphrase, plan } = input;
   const from = new Address(address).toScVal();
   const until = nativeToScVal(o.until, { type: 'u32' });
@@ -106,7 +116,7 @@ export function buildArmTx(input: DeriveInput, o: { sequence: bigint; opensAt: n
       ),
     }),
   });
-  const tx = builder({ address, passphrase, sequence: o.sequence, opensAt: o.opensAt })
+  const tx = addressTx({ address, passphrase, ...o })
     .addOperation(Operation.invokeContractFunction({ contract: forwarder, function: 'arm', args, auth: [auth] }))
     .setSorobanData(
       armTransactionData({ forwarder, address, wasmHash: input.wasmHash, tokens: plan.tokens }),
@@ -142,7 +152,7 @@ export function deriveChain(input: DeriveInput): Chain {
   for (let k = plan.links - 1; k >= 1; k--) {
     const link = links[k]!;
     const next = links[k + 1]?.signerTx;
-    const tx = builder({ address, passphrase, sequence: plan.base + BigInt(2 * k + 1), opensAt: link.opensAt })
+    const tx = addressTx({ address, passphrase, sequence: plan.base + BigInt(2 * k + 1), opensAt: link.opensAt })
       .addOperation(dropSigner(links[k - 1]!.armTx))
       .addOperation(addSigner(link.armTx));
     if (next) tx.addOperation(addSigner(next));
@@ -151,7 +161,7 @@ export function deriveChain(input: DeriveInput): Chain {
 
   const chain: Chain = { input, links, digest: '' };
   if (plan.exit) {
-    const tx = builder({ address, passphrase, sequence: plan.base + EXIT_OFFSET, opensAt: 0 })
+    const tx = addressTx({ address, passphrase, sequence: plan.base + EXIT_OFFSET, opensAt: 0 })
       .setMinAccountSequenceLedgerGap(plan.exit.gap)
       .addOperation(Operation.setOptions({ signer: { ed25519PublicKey: plan.exit.key, weight: 1 } }))
       .build();

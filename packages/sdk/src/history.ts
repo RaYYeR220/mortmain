@@ -1,16 +1,17 @@
 import {
-  Asset,
   FeeBumpTransaction,
   TransactionBuilder,
   extractBaseAddress,
   type Transaction,
   type xdr,
 } from '@stellar/stellar-sdk';
-import { birthOperations } from './birth.js';
-import { hashOf, type Chain } from './derive.js';
+import { hashOf } from './derive.js';
+import type { Network } from './network.js';
 
 /** The longest an allowance can live on Stellar: the maximum entry lifetime, in ledgers. */
 const MAX_PERMISSION = 3_110_400;
+/** Servers that go back this far have everything: the first ledgers of a network hold no user accounts. */
+const FIRST_LEDGERS = 128;
 
 /** The past of an address, oldest first, up to the transaction that created it. */
 export interface History {
@@ -34,6 +35,11 @@ const encode = (tx: Transaction) =>
 
 const isCreation = (op: Transaction['operations'][number], address: string) => op.type === 'createAccount' && op.destination === address;
 
+const tooShort = (elderLedger: number): Finding => ({
+  status: 'unknown',
+  detail: `The history server only goes back to ledger ${elderLedger}. An older permission could still be alive.`,
+});
+
 /**
  * Decides whether anybody could have used the address's key.
  *
@@ -46,43 +52,90 @@ export function bornClean(o: {
   history: History | undefined;
   ledger: number;
   address: string;
-  /** In the order of the plan's tokens; `undefined` where the asset is not known. */
-  assets: (Asset | undefined)[];
-  chain: Chain;
+  passphrase: string;
+  /** What its birth has to look like; `undefined` when that could not be worked out. */
+  birth: xdr.Operation[] | undefined;
+  /** Hashes of the transactions it was born to make. */
+  known: Set<string>;
 }): Finding {
-  const { history, address, assets, chain } = o;
-  const { passphrase, plan } = chain.input;
+  const { history, address, passphrase, birth, known } = o;
   if (!history) return { status: 'unknown', detail: 'The history server did not answer, so its past was not checked.' };
 
-  const links = new Set(chain.links.flatMap((l) => [l.signerTx, l.armTx]).filter((t) => t !== undefined).map(hashOf));
+  const { elderLedger } = history;
+  // Anything the server has already dropped must be too old to matter.
+  const reachesFarEnough = elderLedger <= FIRST_LEDGERS || elderLedger + MAX_PERMISSION < o.ledger;
 
   for (const { hash, envelope } of history.transactions) {
     const parsed = TransactionBuilder.fromXDR(envelope, passphrase);
     const tx = parsed instanceof FeeBumpTransaction ? parsed.innerTransaction : parsed;
 
     if (tx.operations.some((op) => isCreation(op, address))) {
-      const birth =
-        assets.every((a) => a !== undefined) &&
-        encode(tx) === birthOperations(address, assets as Asset[], plan, chain).map((op) => op.toXdr('hex')).join();
-      return birth
+      if (!birth || encode(tx) !== birth.map((op) => op.toXdr('hex')).join()) {
+        return {
+          status: 'fail',
+          detail: `The address was created by ${hash}, which is not its birth. Whoever held the key then may have left permissions behind.`,
+        };
+      }
+      return reachesFarEnough
         ? { status: 'pass', detail: `Created and closed in one transaction, ${hash}. It did nothing before that.` }
-        : { status: 'fail', detail: `The address was created by ${hash}, which is not its birth. Whoever held the key then may have left permissions behind.` };
+        : tooShort(elderLedger);
     }
 
     const acted = [tx.source, ...tx.operations.map((op) => op.source ?? tx.source)].some((s) => base(s) === address);
-    if (acted && !links.has(hashOf(tx))) {
-      return { status: 'fail', detail: `The address already acted in ${hash}, outside its renewal chain. Its key was in use.` };
+    if (acted && !known.has(hashOf(tx))) {
+      return { status: 'fail', detail: `The address already acted in ${hash}, which it was not born to do. Its key was in use.` };
     }
   }
 
   if (!history.complete) {
     return { status: 'unknown', detail: 'Its history is too long to read to the start, so its past was not checked.' };
   }
-  if (history.elderLedger + MAX_PERMISSION < o.ledger) {
-    return {
-      status: 'pass',
-      detail: `Older than the history server, which starts at ledger ${history.elderLedger}. No permission from before that can still be alive.`,
-    };
+  if (!reachesFarEnough) return tooShort(elderLedger);
+  if (elderLedger <= FIRST_LEDGERS) {
+    return { status: 'unknown', detail: 'The history server knows no transaction that created this address.' };
   }
-  return { status: 'unknown', detail: 'The history server does not have its creation, so its past was not checked.' };
+  return {
+    status: 'pass',
+    detail: `Older than the history server, which starts at ledger ${elderLedger}. No permission from before that can still be alive.`,
+  };
+}
+
+interface HorizonPage {
+  _embedded: { records: { hash: string; ledger: number; envelope_xdr: string; paging_token: string }[] };
+}
+
+const PAGE = 200;
+const MAX_PAGES = 10;
+
+/** Reads from the history server; `undefined` when it cannot answer, so checks report `unknown`. */
+export async function horizon<T>(net: Network, path: string): Promise<T | undefined> {
+  try {
+    const response = await fetch(`${net.horizonUrl}${path}`);
+    return response.ok ? ((await response.json()) as T) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Reads the past of an address up to its creation, or up to `MAX_PAGES` pages. */
+export async function readHistory(net: Network, address: string): Promise<History | undefined> {
+  const root = await horizon<{ history_elder_ledger: number }>(net, '/');
+  if (!root) return undefined;
+  const past: History = { transactions: [], complete: false, elderLedger: root.history_elder_ledger };
+  let cursor = '';
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const path = `/accounts/${address}/transactions?order=asc&limit=${PAGE}&cursor=${cursor}`;
+    const records = (await horizon<HorizonPage>(net, path))?._embedded.records;
+    if (!records) return undefined;
+    for (const { hash, ledger, envelope_xdr: envelope } of records) {
+      past.transactions.push({ hash, ledger, envelope });
+      const { operations } = TransactionBuilder.fromXDR(envelope, net.passphrase);
+      if (operations.some((op) => op.type === 'createAccount' && op.destination === address)) {
+        return { ...past, complete: true };
+      }
+    }
+    if (records.length < PAGE) return { ...past, complete: true };
+    cursor = records[records.length - 1]!.paging_token;
+  }
+  return past;
 }

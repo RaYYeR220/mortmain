@@ -1,0 +1,302 @@
+import { Account, Asset, Keypair, Memo, Operation, StrKey, Transaction, extractBaseAddress, xdr } from '@stellar/stellar-sdk';
+import { birthTransaction, keylessOperations } from './birth.js';
+import type { Client, Receipt } from './client.js';
+import { addressTx, buildArmTx, hashOf, withFee } from './derive.js';
+import { bornClean, readHistory, type Finding } from './history.js';
+import { assetToString, parseAsset, type Network } from './network.js';
+import { LIFE, validateWallet, type Plan } from './plan.js';
+
+/**
+ * A courier carries one payment from a contract wallet to an exchange. Exchanges
+ * ignore payments made by contracts; a courier is a classic account, so its payment
+ * is an ordinary one, with a memo. It is born without a usable key, can only pay
+ * that exchange or return the money, and deletes itself afterwards.
+ */
+
+/** Ledgers its birth has to get in. Deliveries open right after, about 35 seconds later. */
+export const COURIER_WINDOW = 6;
+/** Default wait before undelivered money can go back: about an hour. */
+export const REFUND_AFTER = 720;
+/** Default wait between the refund and closing the account: about 4 hours. */
+export const CLOSE_AFTER = 2_880;
+const BASE_RESERVE = 5_000_000n;
+const MAX_MEMO_BYTES = 28;
+
+export interface CourierMemo {
+  type: 'text' | 'id';
+  value: string;
+}
+
+export interface CourierInput {
+  net: Network;
+  /** Pays the reserve and gets it back. Never has access to the money. */
+  funder: string;
+  /** The courier's own address. */
+  address: string;
+  /** The wallet that sends, and that gets the money back if it cannot be delivered. */
+  wallet: string;
+  exchange: string;
+  memo?: CourierMemo;
+  asset: Asset;
+  /** Stroops. */
+  amount: bigint;
+  /** Ledger to count from, normally the next one. */
+  start: number;
+  refundAfter?: number;
+  closeAfter?: number;
+  /** From `randomSalt()`. Keeps the transactions secret until they are used. */
+  salt: bigint;
+}
+
+export interface Courier {
+  input: CourierInput;
+  assets: Asset[];
+  birth: ReturnType<typeof keylessOperations>;
+  /** Pays the exchange, closes the trustline and deletes the account, all or nothing. */
+  deliver: Transaction;
+  /** Only pays. For when somebody blocks the closing by sending the courier a speck of the token. */
+  payOnly: Transaction;
+  /** Lets the forwarder return whatever is left to the wallet. */
+  refund: Transaction;
+  /** Deletes the account after a refund. Absent for XLM, where it could take the money along. */
+  close?: Transaction;
+  /** Ledger at which `deliver` opens. */
+  opensAt: number;
+  refundOpensAt: number;
+  closeOpensAt: number;
+  /** The one-link plan behind `refund`. */
+  plan: Plan;
+}
+
+export type CourierErrorCode =
+  | 'exchange_is_contract'
+  | 'exchange_malformed'
+  | 'memo_too_long'
+  | 'memo_not_a_number'
+  | 'memo_with_muxed'
+  | 'amount_not_positive'
+  | 'refund_too_early';
+
+export class CourierError extends Error {
+  constructor(
+    readonly code: CourierErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'CourierError';
+  }
+}
+
+/** 53 random bits. Guessing them would only force a refund, never move the money elsewhere. */
+export function randomSalt(): bigint {
+  const [high, low] = crypto.getRandomValues(new Uint32Array(2));
+  return (BigInt(high! >>> 11) << 32n) | BigInt(low!);
+}
+
+function toMemo(memo: CourierMemo | undefined): Memo {
+  if (!memo) return Memo.none();
+  if (memo.type === 'id') {
+    if (!/^\d+$/.test(memo.value) || BigInt(memo.value) >= 1n << 64n) {
+      throw new CourierError('memo_not_a_number', `"${memo.value}" is not a numeric memo.`);
+    }
+    return Memo.id(memo.value);
+  }
+  if (new TextEncoder().encode(memo.value).length > MAX_MEMO_BYTES) {
+    throw new CourierError('memo_too_long', `A text memo holds ${MAX_MEMO_BYTES} bytes, this one is longer.`);
+  }
+  return Memo.text(memo.value);
+}
+
+function validateCourier(input: CourierInput): void {
+  const { exchange, memo, amount, net, wallet } = input;
+  validateWallet(wallet, net.forwarder);
+  if (StrKey.isValidContract(exchange)) {
+    throw new CourierError('exchange_is_contract', `${exchange} is a contract wallet. Pay it directly.`);
+  }
+  const muxed = StrKey.isValidMed25519PublicKey(exchange);
+  if (!muxed && !StrKey.isValidEd25519PublicKey(exchange)) {
+    throw new CourierError('exchange_malformed', `"${exchange}" is not a valid Stellar address. Check it for a typo.`);
+  }
+  if (muxed && memo) {
+    throw new CourierError('memo_with_muxed', 'An M-address already contains the memo. Leave the memo empty.');
+  }
+  if (amount <= 0n) throw new CourierError('amount_not_positive', 'The amount has to be more than zero.');
+  if ((input.refundAfter ?? REFUND_AFTER) <= COURIER_WINDOW) {
+    throw new CourierError('refund_too_early', `The refund has to open more than ${COURIER_WINDOW} ledgers after the start.`);
+  }
+}
+
+const toAmount = (stroops: bigint) =>
+  `${stroops / 10_000_000n}.${String(stroops % 10_000_000n).padStart(7, '0')}`;
+
+/** Works out everything a courier can ever do. The same input always gives the same courier. */
+export function deriveCourier(input: CourierInput): Courier {
+  validateCourier(input);
+  const { net, address, funder, exchange, asset, start, salt } = input;
+  const passphrase = net.passphrase;
+  const assets = asset.isNative() ? [] : [asset];
+  // An account can only be deleted once its sequence number lies in the past.
+  const base = BigInt(start + COURIER_WINDOW) << 32n;
+  const opensAt = start + COURIER_WINDOW + 1;
+  const refundOpensAt = start + (input.refundAfter ?? REFUND_AFTER);
+  const closeOpensAt = refundOpensAt + (input.closeAfter ?? CLOSE_AFTER);
+
+  // Any value up to the account's own sequence is valid here, so this is where the salt hides.
+  const minSequence = salt % base;
+
+  const step = (n: bigint, opens: number) =>
+    addressTx({ address, passphrase, sequence: base + n, opensAt: opens, minSequence });
+  const pay = Operation.payment({ destination: exchange, asset, amount: toAmount(input.amount) });
+  const dropTrust = assets.map((a) => Operation.changeTrust({ asset: a, limit: '0' }));
+  const merge = Operation.accountMerge({ destination: funder });
+
+  const classic = (n: bigint, opens: number, operations: xdr.Operation[], memo?: Memo) => {
+    const tx = step(n, opens);
+    for (const op of operations) tx.addOperation(op);
+    if (memo) tx.addMemo(memo);
+    return withFee(tx.build(), 0, passphrase);
+  };
+
+  const memo = toMemo(input.memo);
+  const signerCount = asset.isNative() ? 3n : 4n;
+  const plan: Plan = {
+    to: input.wallet,
+    tokens: [asset.contractId(passphrase)],
+    start: refundOpensAt,
+    every: 0,
+    life: LIFE,
+    links: 1,
+    base,
+    floor: (2n + BigInt(assets.length) + signerCount) * BASE_RESERVE,
+  };
+  const deliver = classic(1n, opensAt, [pay, ...dropTrust, merge], memo);
+  const payOnly = classic(2n, opensAt, [pay], memo);
+  const refund = buildArmTx(
+    { passphrase, forwarder: net.forwarder, wasmHash: net.wasmHash, address, plan },
+    { sequence: base + 3n, opensAt: refundOpensAt, until: refundOpensAt + LIFE, minSequence },
+  );
+  const courier = { input, assets, deliver, payOnly, refund, opensAt, refundOpensAt, closeOpensAt, plan };
+  const close = asset.isNative() ? undefined : classic(4n, closeOpensAt, [...dropTrust, merge]);
+  const signers = [deliver, payOnly, refund, ...(close ? [close] : [])];
+  const birth = keylessOperations({ address, balance: plan.floor, assets, base, signers });
+  return close ? { ...courier, close, birth } : { ...courier, birth };
+}
+
+/** Opens the courier. Sign with the funder and the courier's key, then throw that key away. */
+export function buildCourierBirth(courier: Courier, funder: Account): Transaction {
+  const { net, start } = courier.input;
+  return birthTransaction({ net, funder, operations: courier.birth, lastLedger: start + COURIER_WINDOW });
+}
+
+/** Opens a courier for real. Its key exists only inside this function. */
+export async function openCourier(
+  client: Client,
+  o: Omit<CourierInput, 'net' | 'funder' | 'address' | 'start' | 'salt'> & { funder: Keypair },
+): Promise<{ courier: Courier; receipt: Receipt }> {
+  const { funder, ...rest } = o;
+  const key = Keypair.random();
+  const courier = deriveCourier({
+    ...rest,
+    net: client.net,
+    funder: funder.publicKey(),
+    address: key.publicKey(),
+    start: (await client.latestLedger()) + 1,
+    salt: randomSalt(),
+  });
+  const birth = buildCourierBirth(courier, await client.rpc.getAccount(funder.publicKey()));
+  birth.sign(funder, key);
+  return { courier, receipt: await client.submit(birth) };
+}
+
+/** Everything needed to finish or refund a courier later. Keep it private until it is delivered. */
+export function courierToJson({ input }: Courier): string {
+  const { net, asset, amount, salt, ...rest } = input;
+  const saved = { ...rest, network: net.name, asset: assetToString(asset), amount: String(amount), salt: String(salt) };
+  return JSON.stringify(saved, null, 2);
+}
+
+export function courierFromJson(net: Network, json: string): Courier {
+  const { network, asset, amount, salt, ...rest } = JSON.parse(json);
+  if (network !== net.name) throw new Error(`This courier is on ${network}, not on ${net.name}.`);
+  return deriveCourier({ ...rest, net, asset: parseAsset(net, asset), amount: BigInt(amount), salt: BigInt(salt) });
+}
+
+/** Problems that would make an exchange payment fail or get lost. Empty means ready to send. */
+export async function checkDestination(
+  client: Client,
+  o: Pick<CourierInput, 'exchange' | 'asset' | 'amount' | 'memo'>,
+): Promise<string[]> {
+  const address = o.exchange.startsWith('M') ? extractBaseAddress(o.exchange) : o.exchange;
+  const accountId = Keypair.fromPublicKey(address).xdrAccountId();
+  // SEP-29: accounts that lose payments without a memo say so in this entry.
+  const memoRequired = xdr.LedgerKey.data(new xdr.LedgerKeyData({ accountId, dataName: 'config.memo_required' }));
+  const { asset } = o;
+  const needsLine = !asset.isNative() && asset.issuer !== address;
+  const [account, flagged, line] = await Promise.all([
+    client.account(address),
+    client.rpc.getLedgerEntries(memoRequired).then(({ entries }) => entries.length > 0),
+    needsLine ? client.trustline(address, asset) : undefined,
+  ]);
+
+  if (!account) return ['That address does not exist on the network.'];
+  const problems: string[] = [];
+  if (flagged && !o.memo && !o.exchange.startsWith('M')) {
+    problems.push('That address requires a memo. Without it the payment would be lost.');
+  }
+  if (needsLine) {
+    if (!line) problems.push(`That address does not accept ${asset.code}.`);
+    else if (!line.authorized) problems.push(`That address is not allowed to hold ${asset.code}.`);
+    else if (line.limit - line.balance < o.amount) problems.push(`That address cannot take that much ${asset.code}.`);
+  }
+  return problems;
+}
+
+/** What the wallet checks before it pays a courier that somebody else opened. */
+export async function checkCourier(client: Client, courier: Courier): Promise<Finding> {
+  const { address, net } = courier.input;
+  const [account, ledger, history] = await Promise.all([
+    client.account(address),
+    client.latestLedger(),
+    readHistory(net, address),
+  ]);
+  if (!account) return { status: 'fail', detail: 'The courier does not exist.' };
+
+  const known = [courier.deliver, courier.payOnly, courier.refund, ...(courier.close ? [courier.close] : [])];
+  const expected = known.map(hashOf).sort().join();
+  const actual = account.signers.map((s) => (s.type === 'preauth' && s.weight === 1 ? s.key : s.type)).sort().join();
+  if (account.masterWeight !== 0 || account.thresholds.some((t) => t !== 1) || expected !== actual) {
+    return { status: 'fail', detail: 'Somebody other than its own four transactions can act for the courier.' };
+  }
+  if (account.sequence !== courier.plan.base) return { status: 'fail', detail: 'The courier was already used.' };
+  if (account.subentries !== known.length + courier.assets.length || account.sponsored || account.sponsoring) {
+    return { status: 'fail', detail: 'Something else is attached to the courier.' };
+  }
+  return bornClean({
+    history,
+    ledger,
+    address,
+    passphrase: net.passphrase,
+    birth: courier.birth,
+    known: new Set(known.map(hashOf)),
+  });
+}
+
+/**
+ * Pays the exchange. If only the closing step is blocked, sends the plain payment
+ * instead, so a stranger cannot stop a delivery by leaving something on the courier.
+ */
+export async function deliver(client: Client, courier: Courier, payer: Keypair): Promise<Receipt> {
+  const first = await client.sponsor(courier.deliver, payer);
+  const blocked = first.ledger !== undefined && !first.ok && !first.code?.startsWith('payment');
+  return blocked ? client.sponsor(courier.payOnly, payer) : first;
+}
+
+/** Returns undelivered money to the wallet. Works from `refundOpensAt` on. */
+export async function refund(client: Client, courier: Courier, payer: Keypair): Promise<Receipt> {
+  const armed = await client.boundPlan(courier.input.address);
+  if (!armed) {
+    const receipt = await client.sponsor(courier.refund, payer);
+    if (!receipt.ok) return receipt;
+  }
+  return client.sweep(courier.input.address, courier.plan.tokens[0]!, payer);
+}

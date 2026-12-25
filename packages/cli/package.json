@@ -1,0 +1,13 @@
+{
+  "name": "mortmain",
+  "version": "1.0.0",
+  "description": "Open, check, renew and use keyless Stellar deposit addresses",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=22.12" },
+  "repository": { "type": "git", "url": "git+https://github.com/RaYYeR220/mortmain.git", "directory": "packages/cli" },
+  "bin": { "mortmain": "dist/index.js", "stellar-mortmain": "dist/index.js" },
+  "files": ["dist"],
+  "scripts": { "build": "tsc -p tsconfig.json" },
+  "dependencies": { "@stellar/stellar-sdk": "^17.4.0", "mortmain-sdk": "1.0.0" }
+}
