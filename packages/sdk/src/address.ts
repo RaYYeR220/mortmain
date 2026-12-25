@@ -58,10 +58,19 @@ export async function openAddress(
   return opened;
 }
 
-/** Recomputes the chain of an armed address from what the network has on record. */
+/**
+ * Recomputes the chain of an armed address from what the network has on record.
+ * Refuses plans that list anything but Stellar assets: calling a stranger's contract
+ * could waste the fees of whoever runs the renewals.
+ */
 export async function loadChain(client: Client, address: string): Promise<Chain | undefined> {
   const bound = await client.boundPlan(address);
-  return bound && deriveChain({ ...client.net, address, plan: bound.plan });
+  if (!bound) return undefined;
+  const chain = deriveChain({ ...client.net, address, plan: bound.plan });
+  if (!(await client.areStellarAssets(bound.plan.tokens))) {
+    throw new Error(`${address} lists a token that is not a Stellar asset, so it is not safe to run.`);
+  }
+  return chain;
 }
 
 export interface Done<T> {
@@ -72,8 +81,13 @@ export interface Done<T> {
 /** Runs every renewal that is due, oldest first. Returns an empty list when none is. */
 export async function renew(client: Client, chain: Chain, payer: Keypair): Promise<Done<Step>[]> {
   const [account, ledger] = await Promise.all([client.account(chain.input.address), client.latestLedger()]);
+  const steps = account ? due(chain, account.sequence, ledger) : [];
   const done: Done<Step>[] = [];
-  for (const step of account ? due(chain, account.sequence, ledger) : []) {
+  if (steps.length > 0) {
+    const live = await client.restoreForwarder(payer, chain.input.address);
+    if (!live.ok) throw new Error(`The forwarder is archived and could not be restored: ${live.code}.`);
+  }
+  for (const step of steps) {
     const receipt = await client.sponsor(step.tx, payer);
     done.push({ step, receipt });
     if (!receipt.ok) break;

@@ -83,6 +83,13 @@ describe('deriveCourier', () => {
     expect(BigInt(payOnly.sequence)).toBeGreaterThan(BigInt(deliver.sequence));
   });
 
+  it('cannot be closed before the refund has run, which would lock the money in', () => {
+    const { close, refund } = deriveCourier(input({ closeAfter: 1 }));
+    expect(close!.minAccountSequence).toBe(refund.sequence);
+    const { deliver, payOnly } = deriveCourier(input());
+    for (const tx of [deliver, payOnly, refund]) expect(tx.minAccountSequence).toBe('42');
+  });
+
   it('never lets the funder close an XLM courier, which could still hold money', () => {
     const c = deriveCourier(input({ asset: Asset.native() }));
     expect(c.close).toBeUndefined();
@@ -115,7 +122,11 @@ describe('bad input', () => {
     ['memo_not_a_number', { memo: { type: 'id', value: String(1n << 64n) } }],
     ['memo_with_muxed', { exchange: muxed }],
     ['amount_not_positive', { amount: 0n }],
-    ['refund_too_early', { refundAfter: COURIER_WINDOW }],
+    ['schedule_invalid', { refundAfter: COURIER_WINDOW + 1 }],
+    ['schedule_invalid', { refundAfter: 518_401 }],
+    ['schedule_invalid', { closeAfter: 0 }],
+    ['schedule_invalid', { closeAfter: Number.NaN }],
+    ['schedule_invalid', { start: 1.5 }],
   ];
   it.each(cases)('%s', (code, change) => {
     const error = (() => { try { deriveCourier(input(change)); } catch (e) { return e; } return undefined; })();

@@ -19,6 +19,8 @@ export const COURIER_WINDOW = 6;
 export const REFUND_AFTER = 720;
 /** Default wait between the refund and closing the account: about 4 hours. */
 export const CLOSE_AFTER = 2_880;
+/** Longest wait a courier may impose before money can go back: 30 days. */
+const MAX_REFUND_AFTER = 518_400;
 const BASE_RESERVE = 5_000_000n;
 const MAX_MEMO_BYTES = 28;
 
@@ -58,7 +60,11 @@ export interface Courier {
   payOnly: Transaction;
   /** Lets the forwarder return whatever is left to the wallet. */
   refund: Transaction;
-  /** Deletes the account after a refund. Absent for XLM, where it could take the money along. */
+  /**
+   * Deletes the account. Impossible before `refund` has run, because an early attempt
+   * would use up the sequence number that `refund` needs and lock the money in.
+   * Absent for XLM, where it could take the money along.
+   */
   close?: Transaction;
   /** Ledger at which `deliver` opens. */
   opensAt: number;
@@ -75,7 +81,7 @@ export type CourierErrorCode =
   | 'memo_not_a_number'
   | 'memo_with_muxed'
   | 'amount_not_positive'
-  | 'refund_too_early';
+  | 'schedule_invalid';
 
 export class CourierError extends Error {
   constructor(
@@ -121,8 +127,13 @@ function validateCourier(input: CourierInput): void {
     throw new CourierError('memo_with_muxed', 'An M-address already contains the memo. Leave the memo empty.');
   }
   if (amount <= 0n) throw new CourierError('amount_not_positive', 'The amount has to be more than zero.');
-  if ((input.refundAfter ?? REFUND_AFTER) <= COURIER_WINDOW) {
-    throw new CourierError('refund_too_early', `The refund has to open more than ${COURIER_WINDOW} ledgers after the start.`);
+  const { start, refundAfter = REFUND_AFTER, closeAfter = CLOSE_AFTER } = input;
+  const whole = [start, refundAfter, closeAfter].every((n) => Number.isSafeInteger(n) && n > 0);
+  if (!whole || refundAfter <= COURIER_WINDOW + 1 || refundAfter > MAX_REFUND_AFTER) {
+    throw new CourierError(
+      'schedule_invalid',
+      `The refund has to open between ${COURIER_WINDOW + 2} and ${MAX_REFUND_AFTER} ledgers after the start.`,
+    );
   }
 }
 
@@ -144,17 +155,14 @@ export function deriveCourier(input: CourierInput): Courier {
   // Any value up to the account's own sequence is valid here, so this is where the salt hides.
   const minSequence = salt % base;
 
-  const step = (n: bigint, opens: number) =>
-    addressTx({ address, passphrase, sequence: base + n, opensAt: opens, minSequence });
   const pay = Operation.payment({ destination: exchange, asset, amount: toAmount(input.amount) });
   const dropTrust = assets.map((a) => Operation.changeTrust({ asset: a, limit: '0' }));
   const merge = Operation.accountMerge({ destination: funder });
 
-  const classic = (n: bigint, opens: number, operations: xdr.Operation[], memo?: Memo) => {
-    const tx = step(n, opens);
+  const classic = (n: bigint, opens: number, operations: xdr.Operation[], memo: Memo, atLeast = minSequence) => {
+    const tx = addressTx({ address, passphrase, sequence: base + n, opensAt: opens, minSequence: atLeast });
     for (const op of operations) tx.addOperation(op);
-    if (memo) tx.addMemo(memo);
-    return withFee(tx.build(), 0, passphrase);
+    return withFee(tx.addMemo(memo).build(), 0, passphrase);
   };
 
   const memo = toMemo(input.memo);
@@ -176,7 +184,7 @@ export function deriveCourier(input: CourierInput): Courier {
     { sequence: base + 3n, opensAt: refundOpensAt, until: refundOpensAt + LIFE, minSequence },
   );
   const courier = { input, assets, deliver, payOnly, refund, opensAt, refundOpensAt, closeOpensAt, plan };
-  const close = asset.isNative() ? undefined : classic(4n, closeOpensAt, [...dropTrust, merge]);
+  const close = asset.isNative() ? undefined : classic(4n, closeOpensAt, [...dropTrust, merge], Memo.id(String(salt)), base + 3n);
   const signers = [deliver, payOnly, refund, ...(close ? [close] : [])];
   const birth = keylessOperations({ address, balance: plan.floor, assets, base, signers });
   return close ? { ...courier, close, birth } : { ...courier, birth };
@@ -282,21 +290,76 @@ export async function checkCourier(client: Client, courier: Courier): Promise<Fi
 }
 
 /**
- * Pays the exchange. If only the closing step is blocked, sends the plain payment
- * instead, so a stranger cannot stop a delivery by leaving something on the courier.
+ * Pays the exchange. If a speck of dust blocks the closing step, or somebody sent more
+ * XLM than the order says, it sends the plain payment instead; the rest stays on the
+ * courier and goes back to the wallet with `refund`.
  */
 export async function deliver(client: Client, courier: Courier, payer: Keypair): Promise<Receipt> {
+  const { address, asset, amount } = courier.input;
+  if (asset.isNative() && (await client.balance(address, asset)) > amount + courier.plan.floor) {
+    return client.sponsor(courier.payOnly, payer);
+  }
   const first = await client.sponsor(courier.deliver, payer);
   const blocked = first.ledger !== undefined && !first.ok && !first.code?.startsWith('payment');
   return blocked ? client.sponsor(courier.payOnly, payer) : first;
 }
 
-/** Returns undelivered money to the wallet. Works from `refundOpensAt` on. */
+/** Returns what is left on the courier to the wallet. Works from `refundOpensAt` on. */
 export async function refund(client: Client, courier: Courier, payer: Keypair): Promise<Receipt> {
-  const armed = await client.boundPlan(courier.input.address);
-  if (!armed) {
+  if (!(await client.boundPlan(courier.input.address))) {
+    // There is only one refund, so it must not fail on an archived contract.
+    const live = await client.restoreForwarder(payer);
+    if (!live.ok) return live;
     const receipt = await client.sponsor(courier.refund, payer);
     if (!receipt.ok) return receipt;
   }
   return client.sweep(courier.input.address, courier.plan.tokens[0]!, payer);
+}
+
+export type CourierState =
+  | 'waiting for the money'
+  | 'waiting to leave'
+  | 'delivered'
+  | 'not delivered'
+  | 'waiting to refund'
+  | 'refunded'
+  | 'waiting to close'
+  | 'closed';
+
+/**
+ * Takes the next step of a courier, if there is one to take. Call it again and again
+ * until it says `delivered`, `refunded` or `closed`. After `refunded`, or after a
+ * delivery that left the account behind, calling it later frees the reserve.
+ */
+export async function advance(
+  client: Client,
+  courier: Courier,
+  payer: Keypair,
+): Promise<{ state: CourierState; receipt?: Receipt }> {
+  const { address, asset, amount } = courier.input;
+  const { base, floor } = courier.plan;
+  const [account, balance, ledger] = await Promise.all([
+    client.account(address),
+    client.balance(address, asset),
+    client.latestLedger(),
+  ]);
+  if (!account) return { state: 'closed' };
+
+  const left = asset.isNative() ? balance - floor : balance;
+  if (account.sequence === base && ledger < courier.refundOpensAt) {
+    if (left < amount) return { state: 'waiting for the money' };
+    if (ledger < courier.opensAt) return { state: 'waiting to leave' };
+    const receipt = await deliver(client, courier, payer);
+    return { state: receipt.ok ? 'delivered' : 'not delivered', receipt };
+  }
+  if (left > 0n || account.sequence < base + 3n) {
+    if (ledger < courier.refundOpensAt) return { state: 'waiting to refund' };
+    const receipt = await refund(client, courier, payer);
+    const done = receipt.ok || receipt.code === 'nothing_to_sweep';
+    return { state: done ? 'refunded' : 'waiting to refund', receipt };
+  }
+  if (!courier.close) return { state: 'closed' };
+  if (ledger < courier.closeOpensAt) return { state: 'waiting to close' };
+  const receipt = await client.sponsor(courier.close, payer);
+  return { state: receipt.ok ? 'closed' : 'waiting to close', receipt };
 }

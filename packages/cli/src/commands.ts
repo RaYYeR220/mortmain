@@ -7,22 +7,22 @@ import {
   MAINNET,
   PlanError,
   TESTNET,
+  advance,
   audit,
   checkDestination,
   courierFromJson,
   courierToJson,
-  deliver,
   hashOf,
   loadChain,
   openAddress,
   openCourier,
   parseAsset,
-  refund,
   renew,
   sweepAll,
   type Chain,
   type Courier,
   type CourierInput,
+  type CourierState,
 } from 'mortmain-sdk';
 import { amountText, parseAmount, receiptLine, reportLines, toJson } from './output.js';
 
@@ -200,42 +200,31 @@ async function keep(ctx: Context): Promise<number> {
   }
 }
 
-/** Waits for the money, delivers it, and sends it back if the exchange refuses it. */
+/** Follows a courier until the money has arrived somewhere. */
 async function finish(ctx: Context, courier: Courier, payer: Keypair): Promise<number> {
   const { client, say } = ctx;
   const { address, asset, amount, exchange, wallet } = courier.input;
-  const network = client.net.name;
-  const token = courier.plan.tokens[0]!;
-  const need = asset.isNative() ? amount + courier.plan.floor : amount;
-  let told = false;
+  const money = `${amountText(amount)} ${asset.isNative() ? 'XLM' : asset.code}`;
+  const titles: Partial<Record<CourierState, string>> = {
+    delivered: `${money} to ${exchange}`,
+    'not delivered': `${money} to ${exchange}`,
+    refunded: `returned to ${wallet}`,
+    closed: 'courier deleted, reserve freed',
+  };
+  let last: CourierState | undefined;
   for (;;) {
-    const [account, balance, ledger] = await Promise.all([
-      client.account(address),
-      client.balance(address, asset),
-      client.latestLedger(),
-    ]);
-    if (!account) {
-      say('This courier is finished and deleted.');
-      ctx.result({ state: 'finished', address });
-      return 0;
+    const { state, receipt } = await advance(client, courier, payer);
+    if (receipt) say(receiptLine(titles[state] ?? state, receipt, client.net.name));
+    else if (state !== last) say(`${state[0]!.toUpperCase()}${state.slice(1)}.`);
+    if (state === 'not delivered') {
+      say(`The exchange could not take it. The money goes back at ledger ${courier.refundOpensAt}.`);
     }
-    const canDeliver = account.sequence === courier.plan.base && balance >= need;
-    if (canDeliver && ledger >= courier.opensAt) {
-      const receipt = await deliver(client, courier, payer);
-      say(receiptLine(`${amountText(amount)} ${asset.isNative() ? 'XLM' : asset.code} to ${exchange}`, receipt, network));
-      if (receipt.ok) {
-        ctx.result({ state: 'delivered', address, receipt });
-        return 0;
-      }
-      say(`The exchange could not take it. The money can go back from ledger ${courier.refundOpensAt} on.`);
-    } else if (ledger >= courier.refundOpensAt) {
-      const receipt = await refund(client, courier, payer);
-      say(receiptLine(`returned to ${wallet}`, receipt, network));
-      ctx.result({ state: 'refunded', address, token, receipt });
-      return 1;
-    } else if (!told) {
-      told = true;
-      say(canDeliver ? 'The money arrived. The courier leaves in a few seconds.' : 'Waiting for the money.');
+    last = state;
+    if (state === 'delivered' || state === 'refunded' || state === 'closed') {
+      const leftBehind = state !== 'closed' && (await client.account(address)) !== undefined;
+      if (leftBehind) say(`Run "mortmain resume" on this courier again later to free its reserve.`);
+      ctx.result({ state, address, receipt, leftBehind });
+      return state === 'refunded' ? 1 : 0;
     }
     await pause(3);
   }

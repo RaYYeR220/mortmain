@@ -95,6 +95,11 @@ export function simulationCode(error: string): string {
   return /Error\((\w+), (\w+)\)/.exec(error)?.slice(1).join('_').toLowerCase() ?? 'simulation_failed';
 }
 
+/** Most a stranger pays for delivering somebody else's money: 1 XLM. A delivery costs about 0.01. */
+const MAX_CALL_FEE = 10_000_000n;
+/** Extending the shared forwarder for the full time costs about 14 XLM. */
+const MAX_STORAGE_FEE = 300_000_000n;
+
 /** Ledgers in 30 days. */
 const MONTH = 518_400;
 
@@ -180,17 +185,18 @@ export class Client {
 
   /** Delivers everything `address` holds of `token` to its wallet. Anyone may do this. */
   async sweep(address: string, token: string, payer: Keypair): Promise<Receipt> {
-    return this.invoke(payer, this.net.forwarder, 'sweep', [
-      new Address(address).toScVal(),
-      new Address(token).toScVal(),
-    ]);
+    const args = [new Address(address).toScVal(), new Address(token).toScVal()];
+    const op = Operation.invokeContractFunction({ contract: this.net.forwarder, function: 'sweep', args });
+    // A delivery needs nobody's permission. Anything that asks for the payer's is a trap.
+    return this.prepareAndSubmit(payer, op, { allowAuth: false });
   }
 
   private async prepareAndSubmit(
     payer: Keypair,
     op: xdr.Operation,
-    data?: xdr.SorobanTransactionData,
+    o: { data?: xdr.SorobanTransactionData; allowAuth?: boolean; maxFee?: bigint } = {},
   ): Promise<Receipt> {
+    const { data, allowAuth = true, maxFee = MAX_CALL_FEE } = o;
     const builder = new TransactionBuilder(await this.rpc.getAccount(payer.publicKey()), {
       fee: String(Number(BASE_FEE) * 100),
       networkPassphrase: this.net.passphrase,
@@ -201,6 +207,8 @@ export class Client {
     const built = builder.build();
     const sim = await this.rpc.simulateTransaction(built);
     if (rpc.Api.isSimulationError(sim)) return { ok: false, hash: '', code: simulationCode(sim.error) };
+    if (!allowAuth && sim.result?.auth.length) return { ok: false, hash: '', code: 'asks_for_a_signature' };
+    if (BigInt(sim.minResourceFee) > maxFee) return { ok: false, hash: '', code: 'costs_too_much' };
     const tx = rpc.assembleTransaction(built, sim).build();
     tx.sign(payer);
     return this.submit(tx);
@@ -278,24 +286,46 @@ export class Client {
   async extendStorage(address: string, payer: Keypair, scope: 'all' | 'record' = 'all'): Promise<Receipt> {
     const { forwarder, wasmHash } = this.net;
     const shared = scope === 'all' ? [instanceKey(forwarder), codeKey(wasmHash)] : [];
-    const { entries, latestLedger } = await this.rpc.getLedgerEntries(planKey(forwarder, address), ...shared);
-    const left = (e: rpc.Api.LedgerEntryResult) => (e.liveUntilLedgerSeq ?? Infinity) - latestLedger;
+    const keys = [planKey(forwarder, address), ...shared];
+    const restored = await this.restore(keys, payer);
+    if (!restored.ok) return restored;
 
-    const archived = entries.filter((e) => left(e) < 0).map((e) => e.key);
-    if (archived.length > 0) {
-      const restored = await this.prepareAndSubmit(
-        payer,
-        Operation.restoreFootprint({}),
-        new SorobanDataBuilder().setReadWrite(archived).build(),
-      );
-      if (!restored.ok) return restored;
-    }
-    const aging = entries.filter((e) => left(e) < LIFE - MONTH).map((e) => e.key);
+    const { entries, latestLedger } = await this.rpc.getLedgerEntries(...keys);
+    const aging = entries.filter((e) => (e.liveUntilLedgerSeq ?? Infinity) - latestLedger < LIFE - MONTH);
     if (aging.length === 0) return { ok: true, hash: '' };
-    return this.prepareAndSubmit(
-      payer,
-      Operation.extendFootprintTtl({ extendTo: LIFE }),
-      new SorobanDataBuilder().setReadOnly(aging).build(),
-    );
+    return this.prepareAndSubmit(payer, Operation.extendFootprintTtl({ extendTo: LIFE }), {
+      data: new SorobanDataBuilder().setReadOnly(aging.map((e) => e.key)).build(),
+      maxFee: MAX_STORAGE_FEE,
+    });
+  }
+
+  /**
+   * Brings the shared forwarder back if it was archived. Costs nothing if it was not.
+   * A renewal that meets an archived contract fails and is used up, so this goes first.
+   */
+  async restoreForwarder(payer: Keypair, address?: string): Promise<Receipt> {
+    const { forwarder, wasmHash } = this.net;
+    const record = address ? [planKey(forwarder, address)] : [];
+    return this.restore([instanceKey(forwarder), codeKey(wasmHash), ...record], payer);
+  }
+
+  private async restore(keys: xdr.LedgerKey[], payer: Keypair): Promise<Receipt> {
+    const { entries, latestLedger } = await this.rpc.getLedgerEntries(...keys);
+    const archived = entries.filter((e) => (e.liveUntilLedgerSeq ?? Infinity) < latestLedger);
+    if (archived.length === 0) return { ok: true, hash: '' };
+    return this.prepareAndSubmit(payer, Operation.restoreFootprint({}), {
+      data: new SorobanDataBuilder().setReadWrite(archived.map((e) => e.key)).build(),
+      maxFee: MAX_STORAGE_FEE,
+    });
+  }
+
+  /** True when every contract is a built-in Stellar asset, so calling it runs nobody's code. */
+  async areStellarAssets(contracts: string[]): Promise<boolean> {
+    const { entries } = await this.rpc.getLedgerEntries(...contracts.map(instanceKey));
+    const builtIn = entries.filter(({ val }) => {
+      const instance = (val as xdr.LedgerEntryDataContractData).contractData.val as xdr.ScValContractInstance;
+      return instance.instance.executable.type === 'contractExecutableStellarAsset';
+    });
+    return builtIn.length === contracts.length;
   }
 }

@@ -26,6 +26,7 @@ const FAST = { every: 4, life: 9, links: 5 };
 const FIVE = 50_000_000n;
 
 const pay = (to: string, asset: Asset, amount: string) => Operation.payment({ destination: to, asset, amount });
+const text = (stroops: bigint) => String(Number(stroops) / 1e7);
 const lastReceipt = (opened: OpenedAddress) => opened.receipts.at(-1)!.receipt;
 
 /** Signs with the address's own key, the one that should be worthless. */
@@ -52,17 +53,17 @@ export async function receive(w: World): Promise<void> {
   lane.works('exchange pays it like any account', await client.send(exchange, [pay(address, dollar, '5')]));
   const [first] = await sweepAll(client, chain, stranger);
   if (first) lane.works('stranger delivers it to a wallet that is not deployed yet', first.receipt);
-  lane.same('wallet holds', FIVE, await client.balance(wallet, dollar));
-  lane.same('stranger gained dollars', 0n, (await client.balance(stranger.publicKey(), dollar)) - 200_000_000n);
+  lane.same('wallet holds', '5', text(await client.balance(wallet, dollar)));
+  lane.same('stranger still has', '20', text(await client.balance(stranger.publicKey(), dollar)));
 
   await w.untilLedger(plan.start + plan.life + 1);
   lane.works('exchange pays again after the permission ran out', await client.send(exchange, [pay(address, dollar, '5'), pay(address, Asset.native(), '3')]));
-  lane.same('money is safe but stuck', FIVE, await client.balance(address, dollar));
+  lane.same('money waits on the address', '5', text(await client.balance(address, dollar)));
   const renewed = await renew(client, chain, stranger);
   lane.same('stranger catches up on missed renewals', true, renewed.length >= 3 && renewed.every((r) => r.receipt.ok), renewed.at(-1)?.receipt);
   for (const { receipt } of await sweepAll(client, chain, stranger)) lane.works('delivered after catching up', receipt);
-  lane.same('wallet holds', 2n * FIVE, await client.balance(wallet, dollar));
-  lane.same('reserve is untouched', floorFor(1), await client.balance(address, Asset.native()));
+  lane.same('wallet holds', '10', text(await client.balance(wallet, dollar)));
+  lane.same('XLM reserve is untouched', text(floorFor(1)), text(await client.balance(address, Asset.native())));
 }
 
 /** Everything here has to be refused, on an address with the real 100-year schedule. */
@@ -103,7 +104,7 @@ export async function attack(w: World): Promise<void> {
   lane.refused('point a bound account to another wallet', 'plan_mismatch', await arm(w.newWallet()));
   lane.refused('deliver a token the address never accepted', 'token_not_listed', await client.sweep(thief.publicKey(), dollarId, thief));
 
-  lane.same('money is still there', FIVE, await client.balance(address, dollar));
+  lane.same('money is still there', '5', text(await client.balance(address, dollar)));
   const sound = await audit(client, address);
   lane.same('audit of this address', 'sound', sound.verdict);
 
@@ -154,7 +155,7 @@ export async function send(w: World): Promise<void> {
   await client.send(funder, [pay(address, dollar, '5')]);
   await w.untilLedger(courier.opensAt);
   lane.works('courier pays the exchange, with the memo', await deliver(client, courier, funder));
-  lane.same('exchange received', FIVE, (await client.balance(exchange.publicKey(), dollar)) - before);
+  lane.same('exchange received', '5', text((await client.balance(exchange.publicKey(), dollar)) - before));
   lane.same('courier still exists', false, (await client.account(address)) !== undefined);
 }
 
@@ -172,7 +173,7 @@ export async function sendBack(w: World): Promise<void> {
   lane.refused('delivery to an exchange that cannot take it', 'payment_no_trust', await deliver(client, courier, funder));
   await w.untilLedger(courier.refundOpensAt);
   lane.works('money goes back to the wallet', await refund(client, courier, funder));
-  lane.same('wallet holds', FIVE, await client.balance(wallet, dollar));
+  lane.same('wallet holds', '5', text(await client.balance(wallet, dollar)));
   await w.untilLedger(courier.closeOpensAt);
   lane.works('courier deletes itself and frees its reserve', await client.sponsor(courier.close!, funder));
 }
@@ -183,7 +184,7 @@ export async function dust(w: World): Promise<void> {
   const lane = w.report.lane('dust');
   const [funder, exchange, vandal, wallet] = [w.person(), w.person(), w.person(), w.newWallet()];
   const order = { exchange: exchange.publicKey(), asset: dollar, amount: FIVE };
-  const { courier } = await openCourier(client, { ...order, wallet, funder });
+  const { courier } = await openCourier(client, { ...order, wallet, funder, refundAfter: 9, closeAfter: 1 });
   const { address } = courier.input;
   await Promise.all([
     client.send(funder, [pay(address, dollar, '5')]),
@@ -191,6 +192,10 @@ export async function dust(w: World): Promise<void> {
   ]);
   await w.untilLedger(courier.opensAt);
   lane.works('a stranger cannot block a delivery with a speck of dust', await deliver(client, courier, funder));
+  await w.untilLedger(courier.closeOpensAt);
+  lane.refused('close the courier before the refund ran', 'tx_bad_seq', await client.sponsor(courier.close!, vandal));
+  lane.works('refund clears the dust', await refund(client, courier, funder));
+  lane.works('then the courier can delete itself', await client.sponsor(courier.close!, funder));
 }
 
 /** Anybody can rebuild the chain from the address alone. */

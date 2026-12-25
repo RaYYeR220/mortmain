@@ -1,0 +1,244 @@
+{
+  "network": "testnet",
+  "forwarder": "CDQMHTRAE46LSQIJZEO7XRM7GBGZY2HMKYYHAQLY7GEPNCMMJBC3WZ54",
+  "wasmHash": "9b27463195f9a7dc5cf8d48f92744241812e984d3b6e44b5bed67cbb9d62eec6",
+  "date": "2026-12-25T22:03:35.821Z",
+  "seconds": 92,
+  "passed": 30,
+  "missed": 1,
+  "notes": [],
+  "claims": [
+    {
+      "lane": "code",
+      "claim": "sha256 of the wasm in this repository",
+      "expected": "9b27463195f9a7dc5cf8d48f92744241812e984d3b6e44b5bed67cbb9d62eec6",
+      "got": "9b27463195f9a7dc5cf8d48f92744241812e984d3b6e44b5bed67cbb9d62eec6",
+      "ok": true
+    },
+    {
+      "lane": "code",
+      "claim": "the network runs that code",
+      "expected": "1",
+      "got": "1",
+      "ok": true
+    },
+    {
+      "lane": "refund",
+      "claim": "the check before sending warns",
+      "expected": "That address does not accept USDC.",
+      "got": "That address does not accept USDC.",
+      "ok": true
+    },
+    {
+      "lane": "send",
+      "claim": "courier opened, key dead from the start",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true,
+      "tx": "https://stellar.expert/explorer/testnet/tx/57d8a3eb6a5ee0305f583f0bea3bdd62f7020b14a107978fd7d3061c8d595674"
+    },
+    {
+      "lane": "send",
+      "claim": "the wallet checks it before paying",
+      "expected": "pass",
+      "got": "pass",
+      "ok": true
+    },
+    {
+      "lane": "attack",
+      "claim": "address opened for 100 years",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true,
+      "tx": "https://stellar.expert/explorer/testnet/tx/98e282fe38954c3d0f137b423d3623fa867d989700e43e4f5af8b9dee262e3a5"
+    },
+    {
+      "lane": "receive",
+      "claim": "address opened, key dead from the start",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true,
+      "tx": "https://stellar.expert/explorer/testnet/tx/d10b20e99c98a823c796862f597cbee88968a835361077cd5674fd422caba217"
+    },
+    {
+      "lane": "rebuild",
+      "claim": "456 renewals recomputed from on-chain data alone",
+      "expected": "97802c99daf8614f5da8bef6375ef6b8ef7024501f28b05c31a7638a23012cd4",
+      "got": "97802c99daf8614f5da8bef6375ef6b8ef7024501f28b05c31a7638a23012cd4",
+      "ok": true
+    },
+    {
+      "lane": "receive",
+      "claim": "exchange pays it like any account",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true,
+      "tx": "https://stellar.expert/explorer/testnet/tx/be51a897ae1ce234e2aa5dc178a72f430ac0efb7ba8b2aec69cac23570c337e7"
+    },
+    {
+      "lane": "receive",
+      "claim": "stranger delivers it to a wallet that is not deployed yet",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true,
+      "tx": "https://stellar.expert/explorer/testnet/tx/42967a064c27a2c3ea706b17ba50527bfd3cea0de712ad4f929c0de6fbe2af12"
+    },
+    {
+      "lane": "receive",
+      "claim": "wallet holds",
+      "expected": "50000000",
+      "got": "50000000",
+      "ok": true
+    },
+    {
+      "lane": "receive",
+      "claim": "stranger gained dollars",
+      "expected": "0",
+      "got": "0",
+      "ok": true
+    },
+    {
+      "lane": "refund",
+      "claim": "delivery to an exchange that cannot take it",
+      "expected": "payment_no_trust",
+      "got": "payment_no_trust",
+      "ok": true,
+      "tx": "https://stellar.expert/explorer/testnet/tx/c530c52c42bd44eebd8a40c7f43721a590dca39b279f8bea9f7cd2fa3acd4453"
+    },
+    {
+      "lane": "send",
+      "claim": "courier pays the exchange, with the memo",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true,
+      "tx": "https://stellar.expert/explorer/testnet/tx/fa768bd0f34396626a02f5ef97c4ad99d9216288d62351bc7d71528cd796324e"
+    },
+    {
+      "lane": "send",
+      "claim": "exchange received",
+      "expected": "50000000",
+      "got": "50000000",
+      "ok": true
+    },
+    {
+      "lane": "send",
+      "claim": "courier still exists",
+      "expected": "false",
+      "got": "false",
+      "ok": true
+    },
+    {
+      "lane": "reborn",
+      "claim": "(known attack) a dishonest creator can steal like this",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true,
+      "tx": "https://stellar.expert/explorer/testnet/tx/690495228bb5278f1264b66b93a29e7f7ea731599bc76b6f3369c7b8c1f52eb1"
+    },
+    {
+      "lane": "dust",
+      "claim": "a stranger cannot block a delivery with a speck of dust",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true,
+      "tx": "https://stellar.expert/explorer/testnet/tx/c0d004fe6784b3418b2993f7403095fd933740ace65d3fd84a2ed3637832d8d4"
+    },
+    {
+      "lane": "reborn",
+      "claim": "the audit refuses that address",
+      "expected": "broken",
+      "got": "broken",
+      "ok": true
+    },
+    {
+      "lane": "reborn",
+      "claim": "and names the reason",
+      "expected": "born-clean",
+      "got": "born-clean",
+      "ok": true
+    },
+    {
+      "lane": "receive",
+      "claim": "exchange pays again after the permission ran out",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true,
+      "tx": "https://stellar.expert/explorer/testnet/tx/f55072d4ae0552fe24946d34a498346eee57e6ffdb30f0c14c8ecc28ea0e34ed"
+    },
+    {
+      "lane": "receive",
+      "claim": "money is safe but stuck",
+      "expected": "50000000",
+      "got": "50000000",
+      "ok": true
+    },
+    {
+      "lane": "refund",
+      "claim": "money goes back to the wallet",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true,
+      "tx": "https://stellar.expert/explorer/testnet/tx/6fe3f2bcb3a3b0d8d3da8f13ae1fee5ce5fdf35dc5bde5395056406e1d1f2135"
+    },
+    {
+      "lane": "refund",
+      "claim": "wallet holds",
+      "expected": "50000000",
+      "got": "50000000",
+      "ok": true
+    },
+    {
+      "lane": "refund",
+      "claim": "courier deletes itself and frees its reserve",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true,
+      "tx": "https://stellar.expert/explorer/testnet/tx/4a0f1efa24622f69324b4a1c1d3fc4b130317e36796d05866b94f8823b7653cc"
+    },
+    {
+      "lane": "receive",
+      "claim": "stranger catches up on missed renewals",
+      "expected": "true",
+      "got": "true",
+      "ok": true,
+      "tx": "https://stellar.expert/explorer/testnet/tx/5ba17bc583cafa951ccae95c95429d43173a9ec2c776e2528789e231bdce2a9b"
+    },
+    {
+      "lane": "receive",
+      "claim": "delivered after catching up",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true,
+      "tx": "https://stellar.expert/explorer/testnet/tx/0ebfcfdf0615720f124274172c1bd22fe0b2710eecfb89ec905abcab17088f8b"
+    },
+    {
+      "lane": "receive",
+      "claim": "delivered after catching up",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true,
+      "tx": "https://stellar.expert/explorer/testnet/tx/6c725dac85b9a5213a40d1e0e212e3d1c2c3eb1f67cbda5a5322684fad9b7028"
+    },
+    {
+      "lane": "receive",
+      "claim": "wallet holds",
+      "expected": "100000000",
+      "got": "100000000",
+      "ok": true
+    },
+    {
+      "lane": "receive",
+      "claim": "reserve is untouched",
+      "expected": "40000000",
+      "got": "40000000",
+      "ok": true
+    },
+    {
+      "lane": "attack",
+      "claim": "ran to the end",
+      "expected": "yes",
+      "got": "The proof needs more people than it made.",
+      "ok": false
+    }
+  ]
+}
