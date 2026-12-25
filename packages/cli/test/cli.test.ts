@@ -1,3 +1,6 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { run } from '../src/commands.js';
 import { amountText, parseAmount } from '../src/output.js';
@@ -29,6 +32,13 @@ describe('help', () => {
 
   it('counts a missing command as wrong usage', async () => {
     expect((await cli('')).code).toBe(2);
+  });
+
+  it('keeps its exit code when nobody reads the output to the end', async () => {
+    const entry = fileURLToPath(new URL('../src/index.ts', import.meta.url));
+    const child = spawn(process.execPath, ['--import', 'tsx', entry], { stdio: ['ignore', 'pipe', 'ignore'] });
+    child.stdout.destroy();
+    expect(await once(child, 'exit')).toEqual([2, null]);
   });
 });
 
