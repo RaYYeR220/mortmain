@@ -84,8 +84,8 @@ for (const count of [1, 2, 5]) {
     readWrite: keys(derived.readWrite) === keys([...theirs.footprint.readWrite].filter((k) => k.type !== 'account')),
     calls: recorded.function.toXdr('hex') === root.function.toXdr('hex') && calls(root).startsWith(calls(recorded)),
     lifetimes: root.subInvocations.length === 4 * recorded.subInvocations.length,
-    instructions: theirs.instructions * 5 <= limits.instructions,
-    writeBytes: theirs.writeBytes * 3 <= limits.writeBytes,
+    instructions: theirs.instructions * 15 <= limits.instructions,
+    writeBytes: theirs.writeBytes * 7 <= limits.writeBytes,
     fee: Number(sim.minResourceFee) * 20 <= armFee(count),
   };
   ok &&= Object.values(checks).every(Boolean);

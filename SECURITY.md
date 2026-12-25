@@ -1,6 +1,6 @@
 # Security
 
-Not audited by a third party. The contract is about 80 lines without tests; please read it.
+Not audited by a third party. The contract is about 110 lines of code; please read it.
 
 To report a problem, open a private security advisory on this repository.
 
@@ -25,6 +25,11 @@ Every line is run live by `npm run prove`.
 - Point an address that is already bound to another wallet: `plan_mismatch`.
 - Block a courier by sending it a speck of dust: the plain payment goes through instead.
 - Close a courier before its refund, which would lock its money in: `tx_bad_seq`.
+- Use a recovery key early: `tx_bad_min_seq_age_or_gap`. Trigger the recovery without the key: `tx_bad_auth`.
+
+And on a private network whose rules are changed on the way, by `npm run prove:future`:
+
+- Take out the XLM the next renewal needs after the network raised its reserve: refused.
 
 ## A dishonest creator can cheat. The audit catches it.
 
@@ -36,14 +41,25 @@ The audit needs a history server that goes back far enough. When it cannot see t
 
 ## If you run renewals or deliveries for strangers
 
-Plans are written by strangers. The SDK only runs plans whose tokens are built-in Stellar assets, refuses a delivery that asks for the payer's signature, and refuses to pay more than 1 XLM for one.
+Plans are written by strangers. The SDK only runs plans whose tokens are built-in Stellar assets, refuses a delivery that asks for the payer's signature, and refuses to pay more than 5 XLM for one.
 
-## What can go wrong without an attacker
+## Ways to lose a renewal
 
-- **Protocol changes.** Renewals are fixed up to 100 years ahead. A protocol upgrade that raises a renewal's cost above its fixed limits, or changes what it touches, would end the chain. Limits are 1.9 to 4 times today's use, and the fee is 23 to 100 times today's (measured by `scripts/check-footprint.ts`). That is a margin, not a guarantee. The optional recovery key exists for this case.
-- **Settings that may change.** Every renewal is signed for three lifetimes and takes the longest one the network allows on that day, so a lower limit on storage lifetimes does not stop it, down to half of today's plan (87 days). If the network asks accounts for a larger reserve, a delivery can leave more XLM behind than the plan says, never less.
+A renewal that fails on the network is used up. Strangers may submit renewals, so they can also submit one at a moment when it has to fail. We looked for such moments:
+
+- **The network raises the reserve of accounts.** An address keeps 6 XLM (with one token), enough until the reserve more than doubles. No delivery can take it below what the next renewal needs. If the reserve ever rises further, somebody has to send the address some XLM before its next renewal opens. The audit reports it, and the keeper says how much. **If nobody does, a stranger can end the chain.** `npm run prove:future` shows both.
+- **A contract the renewal reads was archived**, because nobody used it for 173 days. Renewals and deliveries push that date out, and the SDK restores contracts before it renews. An address that nobody touches for that long can lose one link; the next one works 80 days later.
+- **The network limits how long permissions live.** Every renewal is signed for four lifetimes and takes the longest one allowed that day. The shortest is below the lowest limit the network's own rules permit.
+- **Renewals cost more.** Fees and limits were fixed at birth, with room to spare: 25 to 45 times today's fee, 17 times the instructions, 7 times the bytes written (`scripts/check-footprint.ts` measures it). Before it submits anything the SDK compares a dry run with these limits.
+
+## What else can go wrong without an attacker
+
+- **Protocol changes.** Renewals are fixed up to 100 years ahead. An upgrade that changes what a renewal touches would end the chain. The optional recovery key exists for this case.
+- **A recovery key can be kept waiting.** It works after a silence of `gap` ledgers, and every renewal ends a silence. As long as somebody pays for renewals, the key does not work. That is the point if the address is in service, and a nuisance if it is not.
 - **Nobody presses the button.** One missed renewal has no effect. After two in a row deliveries stop, and money that arrives waits on the address until anyone runs the missed links.
-- **A renewal run while the contract is archived** fails and is used up. The next link works 80 days later. The SDK restores storage first, then rehearses the renewal, and submits nothing that would fail.
-- **Ledger speed.** The schedule counts ledgers. If ledgers get faster, 100 years become fewer.
+- **Ledger speed.** The schedule counts ledgers. If they take one second instead of five, 100 years become 20. A chain can be up to 3,000 links long; choose more of them if that worries you.
 - **Payments the address cannot take.** Tokens without a trustline are rejected by the network and stay with the sender. Claimable balances sent to the address cannot be claimed by anyone.
-- **The reserve** (4 XLM with one token) stays on the address for good.
+- **Issuers.** The issuer of a token can freeze or claw back what is on the address if the asset allows it, as with any account, and can refuse the wallet. The audit asks each token whether the wallet may hold it, but that can change later. Validators can freeze ledger entries by vote ([CAP-77](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0077.md)), these included.
+- **A refund that nobody runs.** The refund of a courier opens after an hour and works for about 173 days. After that the money is stuck. `mortmain send` and the site run it by themselves; `mortmain resume` does it later.
+- **Old and busy addresses.** Public history servers forget after about a year on mainnet. For an older address with more than 2,000 transactions since then, the audit stops reading and says `unverified`, never `sound`.
+- **The reserve** (6 XLM with one token) stays on the address for good.

@@ -19,6 +19,7 @@ It needs Node 22.12 or newer and internet access, nothing else. It runs on Stell
 | `npm run build` | Builds the SDK and the CLI. `npm ci` already does it |
 | `cargo test` | Contract tests, including random sequences |
 | `bash scripts/build-wasm.sh` | Rebuilds the contract. `git diff artifacts` must stay empty |
+| `npm run prove:future` | What happens when the network changes its rules. Needs Docker, takes about 3 minutes |
 | `npx tsx examples/deposit-address.ts` | The example of the README, live |
 | `npx tsx scripts/check-footprint.ts` | Compares our renewals with what the network would build |
 | `npx tsx scripts/render-proof.ts` | Updates the generated parts of `README.md` and `proof/README.md` |
@@ -30,12 +31,12 @@ The contract needs the Rust toolchain in `rust-toolchain.toml`, which rustup ins
 - `contracts/forwarder`: the contract. `invariants.rs` holds the property that matters most.
 - `packages/sdk/src`: `plan` (what an address is), `derive` (plan to chain), `birth`, `schedule` (what is due), `client` (network), `address` (open, renew, deliver), `courier` (send), `history` and `audit`.
 - `packages/cli/src`: argument parsing and output. No logic of its own.
-- `prove`: one function per lane in `lanes.ts`, running side by side.
+- `prove`: one function per lane in `lanes.ts`, running side by side. `future.ts` has the lanes for the private network.
 
 ## Rules
 
 - **The derivation is frozen.** Any change to `derive.ts`, `resources.ts`, `birth.ts` or the plan encoding changes every hash, and existing addresses could no longer be recomputed. Such a change needs a new version in `SPEC.md` and new vectors. If `derive.test.ts` fails on the vectors, the code is wrong, not the vectors.
 - **The contract has no admin and cannot be upgraded.** A new build is a new forwarder with a new hash in `network.ts`. Old addresses stay with the old one.
 - **Never build or run a plan before `validatePlan`.** Plans read from the network were written by strangers.
-- **Never submit a renewal that would fail.** A failed one is used up. `renew` restores storage and rehearses first.
+- **Never submit a renewal that would fail.** A failed one is used up. `renew` restores storage, checks the reserve and rehearses first.
 - **Numbers in the README are generated.** Change the source and run `render-proof.ts`; CI refuses anything else.
