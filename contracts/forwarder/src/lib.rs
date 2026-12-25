@@ -1,0 +1,115 @@
+#![no_std]
+//! The forwarder moves money from a keyless deposit address to the one wallet
+//! named in that address's plan.
+//!
+//! It has no admin, no upgrade path and no constructor. A deposit address calls
+//! [`Forwarder::arm`] through transactions that were fixed when the address was
+//! created; everyone else can only call [`Forwarder::sweep`].
+
+mod types;
+
+pub use types::*;
+
+use soroban_sdk::{contract, contractimpl, token::TokenClient, Address, Bytes, Env};
+
+#[contract]
+pub struct Forwarder;
+
+#[contractimpl]
+impl Forwarder {
+    /// Renews the forwarder's allowance over every token in `plan` until ledger
+    /// `until`.
+    ///
+    /// The first call binds `from` to `plan` for good; later calls must bring
+    /// the same plan. Needs the authorisation of `from`.
+    ///
+    /// Storage lifetimes are deliberately not extended here. Rent would make
+    /// the cost of this call depend on ledger state, and its limits are fixed
+    /// years in advance. Anyone can extend them with a separate transaction.
+    pub fn arm(e: Env, from: Address, plan: Plan, until: u32) -> Result<(), Error> {
+        from.require_auth();
+
+        let me = e.current_contract_address();
+        let key = DataKey::Plan(from.clone());
+        let store = e.storage().persistent();
+        match store.get::<_, Plan>(&key) {
+            Some(bound) if bound != plan => return Err(Error::PlanMismatch),
+            Some(_) => {}
+            None => {
+                check(&plan, &from, &me)?;
+                store.set(&key, &plan);
+            }
+        }
+
+        for token in plan.tokens.iter() {
+            TokenClient::new(&e, &token).approve(&from, &me, &i128::MAX, &until);
+        }
+        Armed {
+            from,
+            to: plan.to,
+            until,
+        }
+        .publish(&e);
+        Ok(())
+    }
+
+    /// Moves the whole balance of `token` from `from` to its wallet and returns
+    /// the amount. Anyone may call it. XLM leaves the plan's `floor` behind.
+    pub fn sweep(e: Env, from: Address, token: Address) -> Result<i128, Error> {
+        let plan = Self::plan(e.clone(), from.clone()).ok_or(Error::NotArmed)?;
+        if !plan.tokens.contains(&token) {
+            return Err(Error::TokenNotListed);
+        }
+
+        let client = TokenClient::new(&e, &token);
+        let reserve = if token == native(&e) { plan.floor } else { 0 };
+        let amount = client.balance(&from) - reserve;
+        if amount <= 0 {
+            return Err(Error::NothingToSweep);
+        }
+
+        client.transfer_from(&e.current_contract_address(), &from, &plan.to, &amount);
+        Swept {
+            from,
+            token,
+            to: plan.to,
+            amount,
+        }
+        .publish(&e);
+        Ok(amount)
+    }
+
+    /// The plan `from` is bound to, if it was ever armed.
+    pub fn plan(e: Env, from: Address) -> Option<Plan> {
+        e.storage().persistent().get(&DataKey::Plan(from))
+    }
+}
+
+/// Refuses plans that could never deliver.
+fn check(plan: &Plan, from: &Address, me: &Address) -> Result<(), Error> {
+    let tokens = &plan.tokens;
+    let repeated = (1..tokens.len()).any(|i| tokens.slice(..i).contains(tokens.get_unchecked(i)));
+    let bad = tokens.is_empty()
+        || tokens.len() > MAX_TOKENS
+        || repeated
+        || plan.to == *from
+        || plan.to == *me
+        || plan.floor < 0
+        || plan.links == 0;
+    if bad {
+        Err(Error::BadPlan)
+    } else {
+        Ok(())
+    }
+}
+
+/// Address of the native asset contract on whatever network this runs.
+fn native(e: &Env) -> Address {
+    let asset = Bytes::from_array(e, &[0, 0, 0, 0]);
+    e.deployer().with_stellar_asset(asset).deployed_address()
+}
+
+#[cfg(test)]
+mod invariants;
+#[cfg(test)]
+mod test;

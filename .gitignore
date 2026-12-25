@@ -1,0 +1,33 @@
+# build output
+target/
+node_modules/
+dist/
+*.tsbuildinfo
+test_snapshots/
+proptest-regressions/
+.vercel/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+
+# local notes, never part of the project
+BRIEF.md
+SHIP-STATE.md
+ALTERNATIVES.md
+MEMORY.md
+submission*.md
+.remember/
+.agents/
+.claude/
+superpowers/
+docs/superpowers/
+*-internal/
+*-backup*/
+*.bundle
+ui-prototypes/
+mockups/
+design-ref/
+variants/
+scratch/
