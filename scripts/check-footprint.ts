@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import {
   Address, Asset, BASE_FEE, Keypair, Networks, Operation, StrKey, TransactionBuilder, hash, rpc, type xdr,
 } from '@stellar/stellar-sdk';
-import { ARM_RESOURCE_FEE, EVERY, LIFE, LINKS, armFootprint, armResources, buildArmTx, floorFor, toHex, type Plan } from 'mortmain-sdk';
+import { EVERY, LIFE, LINKS, armFee, armFootprint, armResources, buildArmTx, floorFor, toHex, type Plan } from 'mortmain-sdk';
 
 const server = new rpc.Server('https://soroban-testnet.stellar.org');
 const networkPassphrase = Networks.TESTNET;
@@ -76,17 +76,17 @@ for (const count of [1, 2, 5]) {
   const theirs = sim.transactionData.build().resources;
   const derived = armFootprint({ ...input, tokens: plan.tokens });
   const limits = armResources(count);
-  // Ours also signs two shorter lifetimes, which the network has no use for today.
+  // Ours also signs three shorter lifetimes, which the network has no use for today.
   const [root, recorded] = [mine!.auth![0]!.rootInvocation, sim.result!.auth[0]!.rootInvocation];
   const calls = (o: typeof root) => o.subInvocations.map((s) => s.toXdr('hex')).join();
   const checks = {
     readOnly: keys(derived.readOnly) === keys([...theirs.footprint.readOnly]),
     readWrite: keys(derived.readWrite) === keys([...theirs.footprint.readWrite].filter((k) => k.type !== 'account')),
     calls: recorded.function.toXdr('hex') === root.function.toXdr('hex') && calls(root).startsWith(calls(recorded)),
-    lifetimes: root.subInvocations.length === 3 * recorded.subInvocations.length,
-    instructions: theirs.instructions * 2 <= limits.instructions,
-    writeBytes: theirs.writeBytes * 1.5 <= limits.writeBytes,
-    fee: Number(sim.minResourceFee) * 10 <= ARM_RESOURCE_FEE,
+    lifetimes: root.subInvocations.length === 4 * recorded.subInvocations.length,
+    instructions: theirs.instructions * 5 <= limits.instructions,
+    writeBytes: theirs.writeBytes * 3 <= limits.writeBytes,
+    fee: Number(sim.minResourceFee) * 20 <= armFee(count),
   };
   ok &&= Object.values(checks).every(Boolean);
   console.log(count, 'tokens', JSON.stringify(checks), 'uses', theirs.instructions, theirs.diskReadBytes, theirs.writeBytes, 'fee', sim.minResourceFee);

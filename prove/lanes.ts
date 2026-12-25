@@ -13,6 +13,7 @@ import {
   openCourier,
   planToScVal,
   readFacts,
+  recover,
   refund,
   renew,
   sweepAll,
@@ -31,10 +32,10 @@ const pay = (to: string, asset: Asset, amount: string) => Operation.payment({ de
 const text = (stroops: bigint) => String(Number(stroops) / 1e7);
 const lastReceipt = (opened: OpenedAddress) => opened.receipts.at(-1)!.receipt;
 
-/** Signs with the address's own key, the one that should be worthless. */
-async function withDeadKey(client: Client, o: OpenedAddress, op: xdr.Operation): Promise<Receipt> {
-  const { sequence } = (await client.account(o.address))!;
-  let tx = new TransactionBuilder(new Account(o.address, String(sequence)), {
+/** Does something in the name of `address`, signed with `key`. */
+async function actAs(client: Client, address: string, key: Keypair, op: xdr.Operation): Promise<Receipt> {
+  const { sequence } = (await client.account(address))!;
+  let tx = new TransactionBuilder(new Account(address, String(sequence)), {
     fee: '100000',
     networkPassphrase: client.net.passphrase,
   }).addOperation(op).setTimeout(60).build();
@@ -44,9 +45,13 @@ async function withDeadKey(client: Client, o: OpenedAddress, op: xdr.Operation):
     if (rpc.Api.isSimulationError(simulated)) throw new Error(simulated.error);
     tx = rpc.assembleTransaction(tx, simulated).build();
   }
-  tx.sign(Keypair.fromSecret(o.deadKey));
+  tx.sign(key);
   return client.submit(tx);
 }
+
+/** Signs with the address's own key, the one that should be worthless. */
+const withDeadKey = (client: Client, o: OpenedAddress, op: xdr.Operation) =>
+  actAs(client, o.address, Keypair.fromSecret(o.deadKey), op);
 
 /** An exchange pays a wallet that does not exist yet, renewals are missed, nothing is lost. */
 export async function receive(w: World): Promise<void> {
@@ -234,6 +239,24 @@ export async function dust(w: World): Promise<void> {
   lane.refused('close the courier before the refund ran', 'tx_bad_seq', await client.sponsor(courier.close!, vandal));
   lane.works('refund clears the dust', await refund(client, courier, funder));
   lane.works('then the courier can delete itself', await client.sponsor(courier.close!, funder));
+}
+
+/** The optional recovery key: only after a long silence, and only for whoever holds it. */
+export async function recovery(w: World): Promise<void> {
+  const { client, poorExchange: stranger } = w;
+  const lane = w.report.lane('recover');
+  const [owner, key] = [w.person(), Keypair.random()];
+  const exit = { key: key.publicKey(), gap: FAST.life + 1 };
+  const opened = await openAddress(client, { to: w.newWallet(), assets: [], funder: owner, schedule: FAST, exit });
+  if (!lane.works('address opened with a recovery key', lastReceipt(opened))) return;
+  const { address, chain } = opened;
+  const report = await audit(client, address);
+  lane.same('the audit warns about it', 'warn', report.checks.find((c) => c.id === 'recovery-exit')?.status);
+  lane.refused('use the key while the address is in service', 'tx_bad_min_seq_age_or_gap', await recover(client, chain, key, owner));
+  await w.untilLedger(lastReceipt(opened).ledger! + exit.gap);
+  lane.refused('a stranger triggers the recovery', 'tx_bad_auth', await client.sponsor(chain.exitTx!, stranger));
+  lane.works('the key takes over after a long silence', await recover(client, chain, key, owner));
+  lane.works('and can move the money', await actAs(client, address, key, pay(owner.publicKey(), Asset.native(), '1')));
 }
 
 /** Anybody can rebuild the chain from the address alone. */

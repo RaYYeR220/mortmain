@@ -12,7 +12,6 @@ export type StepName =
   | 'wallet-created'
   | 'born'
   | 'armed'
-  | 'recorded'
   | 'withdrawn'
   | 'delivered'
   | 'courier-opened'
@@ -72,7 +71,7 @@ export interface Operations {
   openDeposit(
     accounts: Accounts,
     wallet: string,
-    onStep: (step: 'born' | 'armed' | 'recorded', receipt: Receipt) => void,
+    onStep: (step: 'born' | 'armed', receipt: Receipt) => void,
   ): Promise<{ ok: boolean; address: string; deadKey: string }>;
   withdraw(accounts: Accounts, deposit: string): Promise<Receipt>;
   deliver(accounts: Accounts, deposit: string): Promise<Receipt[]>;

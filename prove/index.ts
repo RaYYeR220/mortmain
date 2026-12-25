@@ -3,7 +3,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { hash } from '@stellar/stellar-sdk';
 import { Client, TESTNET, codeKey, toHex } from 'mortmain-sdk';
-import { attack, dust, lowered, rebuild, receive, reborn, roundTrip, sendBack } from './lanes.js';
+import { attack, dust, lowered, rebuild, receive, reborn, recovery, roundTrip, sendBack } from './lanes.js';
 import { Report } from './report.js';
 import { makeWorld } from './world.js';
 
@@ -19,7 +19,7 @@ const { entries } = await client.rpc.getLedgerEntries(codeKey(wasmHash));
 code.same('the network runs that code', 1, entries.length);
 
 const world = await makeWorld(client, report, process.argv.includes('--own-token'));
-const lanes = { roundTrip, receive, lowered, attack, reborn, sendBack, dust, rebuild };
+const lanes = { roundTrip, receive, lowered, attack, reborn, sendBack, dust, recovery, rebuild };
 const results = await Promise.allSettled(Object.values(lanes).map((lane) => lane(world)));
 results.forEach((r, i) => {
   if (r.status === 'rejected') {

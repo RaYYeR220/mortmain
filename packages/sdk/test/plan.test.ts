@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { MuxedAccount, Account, xdr } from '@stellar/stellar-sdk';
-import { EVERY, LIFE, LINKS, PlanError, floorFor, planFromScVal, planToScVal, validatePlan, type Plan } from '../src/plan.js';
+import { MuxedAccount, Account, Networks, xdr } from '@stellar/stellar-sdk';
+import { EVERY, LIFE, LINKS, PlanError, floorFor, planFromScVal, planToScVal, renewalReserve, validatePlan, type Plan } from '../src/plan.js';
 import { ADDRESS, FORWARDER, RECOVERY, USDC_ID, WALLET, XLM_ID, samplePlan } from './fixtures.js';
 
 const codeOf = (plan: Plan): string => {
@@ -32,9 +32,13 @@ describe('default schedule', () => {
 });
 
 describe('floorFor', () => {
-  it('is 4 XLM for one trustline', () => {
-    expect(floorFor(1)).toBe(40_000_000n);
-    expect(floorFor(0)).toBe(35_000_000n);
+  it('covers a renewal with a recovery key even if the network doubles its base reserve', () => {
+    const doubled = 10_000_000n;
+    for (const tokens of [[XLM_ID], [USDC_ID, XLM_ID]]) {
+      const plan = samplePlan({ tokens, exit: { key: RECOVERY, gap: 5_000_000 } });
+      expect(floorFor(tokens.length - 1)).toBeGreaterThanOrEqual(renewalReserve(plan, Networks.TESTNET, doubled));
+    }
+    expect(floorFor(1)).toBe(60_000_000n);
   });
 });
 
@@ -66,6 +70,18 @@ describe('validatePlan', () => {
     expect(codeOf(samplePlan({ links: 0 }))).toBe('links_out_of_range');
     expect(codeOf(samplePlan({ start: 4_290_000_000 }))).toBe('schedule_overflow');
     expect(codeOf(samplePlan({ links: 1, every: 0, life: 300 }))).toBe('ok');
+    expect(codeOf(samplePlan({ links: 3_001, every: 10, life: 30 }))).toBe('links_out_of_range');
+    expect(codeOf(samplePlan({ links: 2_900 }))).toBe('ok');
+  });
+
+  it('refuses a lifetime that would leave the address dark for years', () => {
+    expect(codeOf(samplePlan({ life: 4_000_001 }))).toBe('life_too_long');
+    expect(codeOf(samplePlan({ life: 4_000_000 }))).toBe('ok');
+  });
+
+  it('refuses sequence numbers that the account could not reach', () => {
+    expect(codeOf(samplePlan({ base: (1n << 63n) - 1n }))).toBe('sequence_out_of_range');
+    expect(codeOf(samplePlan({ base: 0n }))).toBe('sequence_out_of_range');
   });
 
   it('refuses a recovery key that could wake up while the chain is healthy', () => {

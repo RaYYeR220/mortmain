@@ -21,6 +21,7 @@ function healthy(exit?: Plan['exit']): ChainFacts {
   return {
     address: ADDRESS,
     ledger: 18_000,
+    baseReserve: 5_000_000n,
     account: {
       sequence,
       xlm: plan.floor,
@@ -35,6 +36,8 @@ function healthy(exit?: Plan['exit']): ChainFacts {
     plan: { plan, liveUntil: 3_000_000 },
     forwarderCode: WASM,
     forwarderLiveUntil: 3_000_000,
+    tokensLiveUntil: 3_000_000,
+    walletMayHold: { [USDC_ID]: true, [XLM_ID]: true },
     allowances: { [USDC_ID]: { amount: 1n, until }, [XLM_ID]: { amount: 1n, until } },
     trustlines: [{ token: USDC_ID, code: 'USDC', issuer: USDC.issuer!, authorized: true, clawback: false }],
     history: {
@@ -63,7 +66,7 @@ describe('a healthy address', () => {
   it('passes every check', () => {
     const { report } = after(() => {});
     expect(report.checks.filter((c) => c.status !== 'pass')).toEqual([]);
-    expect(report.checks).toHaveLength(11);
+    expect(report.checks).toHaveLength(12);
     expect(report).toMatchObject({ verdict: 'sound', armedUntil: 3_001_000, nextOpensAt: 1_383_400, linksLeft: 3 });
   });
 });
@@ -88,6 +91,14 @@ describe('a broken guarantee is always named', () => {
     ['a frozen trustline', 'trustlines', (f) => { f.trustlines![0]!.authorized = false; }],
     ['a token that would get stuck', 'trustlines', (f) => { f.trustlines!.push({ token: WALLET, code: 'ODD', issuer: RECOVERY, authorized: true, clawback: false }); }],
     ['an endless plan', 'plan-bound', (f) => { f.plan!.plan.links = 4_000_000_000; }],
+    ['a plan that would be dark for years', 'plan-bound', (f) => { f.plan!.plan.life = 300_000_000; }],
+    ['a sequence number no account can reach', 'plan-bound', (f) => { f.plan!.plan.base = (1n << 63n) - 1n; }],
+    ['a network that now asks for a larger reserve', 'reserve', (f) => { f.baseReserve = 20_000_000n; }],
+    ['a wallet the issuer does not let in', 'trustlines', (f) => { f.walletMayHold[USDC_ID] = false; }],
+    ['no renewal left, although deliveries still work', 'time-left', (f) => {
+      const { plan } = f.plan!;
+      f.account!.sequence = plan.base + BigInt(2 * plan.links);
+    }],
   ];
   it.each(cases)('%s', (_, id, change) => {
     const { verdict, failed } = after(change);
@@ -189,7 +200,40 @@ describe('things to know that are not failures', () => {
     expect(after((f) => { f.allowances[USDC_ID]!.until = 17_999; }).warned).toEqual(['allowance-live']);
     expect(after((f) => { f.allowances = {}; }).warned).toEqual(['allowance-live']);
     expect(after((f) => { f.plan!.liveUntil = 20_000; }).warned).toEqual(['storage-ttl']);
+    expect(after((f) => { f.tokensLiveUntil = 20_000; }).warned).toEqual(['storage-ttl']);
     expect(after((f) => { f.trustlines![0]!.clawback = true; }).warned).toEqual(['trustlines']);
+  });
+});
+
+describe('how long an address lasts', () => {
+  const lasts = (ledger: number) => {
+    const { report } = after((f) => { f.ledger = ledger; });
+    return report.checks.find((c) => c.id === 'time-left')!;
+  };
+
+  it('counts the renewals that are left and says when the last one ends', () => {
+    expect(lasts(18_000)).toMatchObject({ status: 'pass', detail: '3 renewals left, enough for 1.1 years.' });
+  });
+
+  it('warns in the last year', () => {
+    expect(lasts(1_000_000)).toMatchObject({ status: 'warn', detail: expect.stringMatching(/^3 renewals left, enough for 355 days\./) });
+  });
+});
+
+describe('XLM on an address that does not list it', () => {
+  it('is a warning, because anybody can send XLM and nobody could get it out', () => {
+    const { plan, chain } = (() => {
+      const listed = healthy().plan!.plan;
+      const plan = { ...listed, tokens: [USDC_ID] };
+      return { plan, chain: deriveChain({ passphrase: net.passphrase, forwarder: FORWARDER, wasmHash: WASM, address: ADDRESS, plan }) };
+    })();
+    const { report } = after((f) => {
+      f.plan!.plan = plan;
+      f.account!.signers = expectedSigners(chain, f.account!.sequence).map((key) => ({ type: 'preauth', key, weight: 1 }));
+      const birth = buildBirth({ net, funder: new Account(RECOVERY, '5'), address: ADDRESS, assets: [USDC], plan, chain });
+      f.history!.transactions[0]!.envelope = birth.toEnvelope().toXdr('base64');
+    });
+    expect(report.checks.filter((c) => c.status !== 'pass').map((c) => [c.id, c.status])).toEqual([['trustlines', 'warn']]);
   });
 });
 

@@ -183,11 +183,15 @@ describe('deliver', () => {
 
 describe('checkCourier', () => {
   const courier = deriveCourier(input({ refundAfter: 720 }));
-  const answer = async (ledger: number, tokenDeployed = true) => {
+  const healthy = { tokenDeployed: true, storedUntil: Infinity, refundProblem: undefined as string | undefined };
+  const answer = async (ledger: number, change: Partial<typeof healthy> = {}) => {
+    const { tokenDeployed, storedUntil, refundProblem } = { ...healthy, ...change };
     const client = {
       account: async () => ({ masterWeight: 1, thresholds: [1, 1, 1], signers: [] }),
       latestLedger: async () => ledger,
       areStellarAssets: async () => tokenDeployed,
+      contractsLiveUntil: async () => storedUntil,
+      rehearse: async () => refundProblem,
     };
     const online = globalThis.fetch;
     globalThis.fetch = async () => new Response('{"_embedded":{"records":[]}}');
@@ -205,6 +209,12 @@ describe('checkCourier', () => {
   });
 
   it('refuses a courier whose refund cannot work', async () => {
-    expect(await answer(courier.input.start, false)).toMatch(/no contract/);
+    const { start } = courier.input;
+    expect(await answer(start, { tokenDeployed: false })).toMatch(/no contract/);
+    // An address that was armed before, deleted and born again stays bound to its first plan.
+    expect(await answer(start, { refundProblem: 'plan_mismatch' })).toMatch(/refund would fail.*plan_mismatch/);
+    const week = 120_960;
+    expect(await answer(start, { storedUntil: courier.refundOpensAt + week - 1 })).toMatch(/archived/);
+    expect(await answer(start, { storedUntil: courier.refundOpensAt + week })).not.toMatch(/archived/);
   });
 });

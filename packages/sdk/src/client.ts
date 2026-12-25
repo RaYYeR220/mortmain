@@ -1,7 +1,9 @@
 import {
+  Account,
   Address,
   Asset,
   BASE_FEE,
+  Contract,
   FeeBumpTransaction,
   Keypair,
   Operation,
@@ -96,8 +98,8 @@ export function simulationCode(error: string): string {
   return /Error\((\w+), (\w+)\)/.exec(error)?.slice(1).join('_').toLowerCase() ?? 'simulation_failed';
 }
 
-/** Most a stranger pays for delivering somebody else's money: 1 XLM. A delivery costs about 0.01. */
-const MAX_CALL_FEE = 10_000_000n;
+/** Most a stranger pays for delivering somebody else's money: 5 XLM. A delivery costs 0.01 to 0.3. */
+const MAX_CALL_FEE = 50_000_000n;
 /** Extending the shared forwarder for the full time costs about 14 XLM. */
 const MAX_STORAGE_FEE = 300_000_000n;
 
@@ -122,8 +124,14 @@ export class Client {
     return account;
   }
 
+  /** The last ledger, and what an account has to keep per entry on that day, in stroops. */
+  async latest(): Promise<{ ledger: number; baseReserve: bigint }> {
+    const { sequence, headerXdr } = await this.rpc.getLatestLedger();
+    return { ledger: sequence, baseReserve: BigInt(headerXdr.baseReserve) };
+  }
+
   async latestLedger(): Promise<number> {
-    return (await this.rpc.getLatestLedger()).sequence;
+    return (await this.latest()).ledger;
   }
 
   /** Sends a transaction and waits until the network has decided. */
@@ -178,10 +186,28 @@ export class Client {
     return this.submit(bump);
   }
 
-  /** Why a contract call would fail if it ran now, or undefined if it would work. Costs nothing. */
+  /**
+   * Why a renewal would fail if it ran now, or undefined if it would work. Costs
+   * nothing. Its fee, instructions and footprint were fixed long ago, so what it
+   * needs today is compared with those.
+   */
   async rehearse(tx: Transaction): Promise<string | undefined> {
     const sim = await this.rpc.simulateTransaction(tx);
-    return rpc.Api.isSimulationError(sim) ? simulationCode(sim.error) : undefined;
+    if (rpc.Api.isSimulationError(sim)) return simulationCode(sim.error);
+    const today = sim.transactionData.build();
+    // The network would restore archived entries on the fly, but only if the footprint said so.
+    if (today.ext.type === 'resourceExt' && today.ext.resourceExt.archivedSorobanEntries.length > 0) return 'entry_archived';
+    const { ext } = (tx.toEnvelope() as xdr.TransactionEnvelopeTx).v1.tx;
+    const fixed = (ext as xdr.TransactionExtSorobanData).sorobanData;
+    const needed = today.resources;
+    const keys = ({ footprint }: xdr.SorobanResources) =>
+      [...footprint.readOnly, ...footprint.readWrite].map((key) => key.toXdr('base64'));
+    const known = new Set(keys(fixed.resources));
+    const fits =
+      BigInt(sim.minResourceFee) <= BigInt(fixed.resourceFee) &&
+      needed.instructions <= fixed.resources.instructions &&
+      keys(needed).every((key) => known.has(key));
+    return fits ? undefined : 'over_fixed_limits';
   }
 
   /** Calls a contract from `payer`, after a dry run that catches refusals for free. */
@@ -190,7 +216,7 @@ export class Client {
     return this.prepareAndSubmit(payer, op);
   }
 
-  /** Delivers everything `address` holds of `token` to its wallet. Anyone may do this. */
+  /** Delivers what `address` holds of `token`, except for `leave`, to its wallet. Anyone may do this. */
   async sweep(address: string, token: string, payer: Keypair, leave = 0n): Promise<Receipt> {
     const args = [new Address(address).toScVal(), new Address(token).toScVal(), nativeToScVal(leave, { type: 'i128' })];
     const op = Operation.invokeContractFunction({ contract: this.net.forwarder, function: 'sweep', args });
@@ -283,39 +309,53 @@ export class Client {
   }
 
   /**
-   * Keeps the forwarder and the plan of `address` in live storage for another
-   * 173 days, restoring them first if they were archived. Anyone may do this.
-   * Pays only for what has lost more than a month, so repeating it costs nothing.
+   * Keeps everything an address depends on in live storage for another 173 days,
+   * restoring it first if it was archived. Anyone may do this. Pays only for what has
+   * lost more than a month, so repeating it costs nothing.
    *
-   * The forwarder is shared by every address and costs about 14 XLM for the full
-   * time; `record` leaves it out and extends the plan of this address alone.
+   * Renewals and deliveries do the same for all but the forwarder's code, which is
+   * shared by every address and costs about 14 XLM for the full time.
    */
-  async extendStorage(address: string, payer: Keypair, scope: 'all' | 'record' = 'all'): Promise<Receipt> {
-    const { forwarder, wasmHash } = this.net;
-    const shared = scope === 'all' ? [instanceKey(forwarder), codeKey(wasmHash)] : [];
-    const keys = [planKey(forwarder, address), ...shared];
-    const restored = await this.restore(keys, payer);
-    if (!restored.ok) return restored;
+  async extendStorage(address: string, payer: Keypair): Promise<Receipt> {
+    const tokens = (await this.boundPlan(address))?.plan.tokens ?? [];
+    return this.wakeContracts(tokens, payer, { address, lasting: LIFE - MONTH, extendTo: LIFE });
+  }
 
-    const { entries, latestLedger } = await this.rpc.getLedgerEntries(...keys);
-    const aging = entries.filter((e) => (e.liveUntilLedgerSeq ?? Infinity) - latestLedger < LIFE - MONTH);
-    if (aging.length === 0) return { ok: true, hash: '' };
-    return this.prepareAndSubmit(payer, Operation.extendFootprintTtl({ extendTo: LIFE }), {
+  /**
+   * Restores whatever a renewal over `tokens` reads, if it was archived, and extends
+   * what would be archived within `lasting` ledgers. Costs nothing if there is nothing
+   * to do. A renewal that meets an archived entry fails and is used up, so this goes
+   * first, and nothing is submitted unless it says ok.
+   */
+  async wakeContracts(
+    tokens: string[],
+    payer: Keypair,
+    o: { address?: string; lasting?: number; extendTo?: number } = {},
+  ): Promise<Receipt> {
+    const { address, lasting = 0, extendTo = lasting + MONTH } = o;
+    const needed = this.sharedKeys(tokens);
+    const record = address ? [planKey(this.net.forwarder, address)] : [];
+    const restored = await this.restore(needed, payer, record);
+    if (!restored.ok || lasting === 0) return restored;
+
+    const { entries, latestLedger } = await this.rpc.getLedgerEntries(...needed, ...record);
+    const aging = entries.filter((e) => (e.liveUntilLedgerSeq ?? Infinity) - latestLedger < lasting);
+    if (aging.length === 0) return restored;
+    return this.prepareAndSubmit(payer, Operation.extendFootprintTtl({ extendTo }), {
       data: new SorobanDataBuilder().setReadOnly(aging.map((e) => e.key)).build(),
       maxFee: MAX_STORAGE_FEE,
     });
   }
 
-  /**
-   * Brings back whatever a renewal over `tokens` reads, if it was archived. Costs
-   * nothing if it was not. A renewal that meets an archived contract fails and is used
-   * up, so this goes first, and nothing is submitted unless it says ok.
-   */
-  async wakeContracts(tokens: string[], payer: Keypair, address?: string): Promise<Receipt> {
-    const { forwarder, wasmHash } = this.net;
-    const needed = [instanceKey(forwarder), codeKey(wasmHash), ...tokens.map(instanceKey)];
-    const record = address ? [planKey(forwarder, address)] : [];
-    return this.restore(needed, payer, record);
+  /** The last ledger at which the forwarder and these tokens are all live; 0 if one is missing. */
+  async contractsLiveUntil(tokens: string[]): Promise<number> {
+    const keys = this.sharedKeys(tokens);
+    const { entries } = await this.rpc.getLedgerEntries(...keys);
+    return entries.length < keys.length ? 0 : Math.min(...entries.map((e) => e.liveUntilLedgerSeq ?? 0));
+  }
+
+  private sharedKeys(tokens: string[]): xdr.LedgerKey[] {
+    return [instanceKey(this.net.forwarder), codeKey(this.net.wasmHash), ...tokens.map(instanceKey)];
   }
 
   /** `needed` entries have to exist. `optional` ones may be missing, but not archived. */
@@ -341,6 +381,17 @@ export class Client {
       return instance.instance.executable.type === 'contractExecutableStellarAsset';
     });
     return builtIn.length === contracts.length;
+  }
+
+  /** Whether the issuer of `token` lets `holder` have it. Issuers of regulated assets decide case by case. */
+  async mayHold(holder: string, token: string): Promise<boolean> {
+    const nobody = new Account(StrKey.encodeEd25519PublicKey(new Uint8Array(32) as never), '0');
+    const question = new TransactionBuilder(nobody, { fee: BASE_FEE, networkPassphrase: this.net.passphrase })
+      .addOperation(new Contract(token).call('authorized', new Address(holder).toScVal()))
+      .setTimeout(0)
+      .build();
+    const sim = await this.rpc.simulateTransaction(question);
+    return !rpc.Api.isSimulationError(sim) && !!sim.result && scValToNative(sim.result.retval) === true;
   }
 
   /** Deploys the built-in contract of a classic asset. Anyone may, once per asset. */

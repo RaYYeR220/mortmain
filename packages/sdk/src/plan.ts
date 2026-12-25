@@ -1,4 +1,4 @@
-import { Address, StrKey, nativeToScVal, scValToNative, xdr } from '@stellar/stellar-sdk';
+import { Address, Asset, StrKey, nativeToScVal, scValToNative, xdr } from '@stellar/stellar-sdk';
 
 /**
  * Ledgers between two renewals: 80 days at 5 seconds per ledger. Two of these fit
@@ -11,11 +11,17 @@ export const LIFE = 3_000_000;
 export const LINKS = 456;
 export const MAX_TOKENS = 5;
 
-const MAX_LINKS = 1_000;
+const MAX_LINKS = 3_000;
+/**
+ * Three quarters of this is less than the network allows today. With a much longer
+ * life an address could work now and then accept no renewal for years.
+ */
+const MAX_LIFE = 4_000_000;
 const MAX_U32 = 0xffff_ffff;
-const BASE_RESERVE = 5_000_000n;
-/** Kept on top of the exact reserve, so a higher network reserve does not break the chain. */
-const RESERVE_CUSHION = 10_000_000n;
+/** Far below the last possible sequence number, so that every link has one. */
+const MAX_BASE = 1n << 62n;
+/** What the reserve is planned with: twice the base reserve of today. */
+const PLANNED_BASE_RESERVE = 10_000_000n;
 
 export interface Plan {
   /** The wallet that receives everything (a C-address). */
@@ -49,6 +55,8 @@ export type PlanErrorCode =
   | 'token_repeated'
   | 'links_out_of_range'
   | 'gap_after_one_miss'
+  | 'life_too_long'
+  | 'sequence_out_of_range'
   | 'schedule_overflow'
   | 'floor_negative'
   | 'exit_key_malformed'
@@ -64,9 +72,28 @@ export class PlanError extends Error {
   }
 }
 
-/** Reserve for the account, its trustlines, two chain signers and a recovery signer, plus 1 XLM. */
+/**
+ * XLM that stays on an address: enough for the account, its trustlines, two chain
+ * signers and a recovery signer, even after the network doubles its base reserve.
+ */
 export function floorFor(trustlines: number): bigint {
-  return BigInt(5 + trustlines) * BASE_RESERVE + RESERVE_CUSHION;
+  return BigInt(5 + trustlines) * PLANNED_BASE_RESERVE;
+}
+
+/** The tokens of a plan that need a trustline: all but XLM. */
+export function trustedTokens(plan: Plan, passphrase: string): string[] {
+  const native = Asset.native().contractId(passphrase);
+  return plan.tokens.filter((t) => t !== native);
+}
+
+/**
+ * XLM the address has to hold when it is renewed: for the account itself, its
+ * trustlines, two chain signers and the recovery signer. With less, the renewal
+ * fails, is used up, and the chain ends there.
+ */
+export function renewalReserve(plan: Plan, passphrase: string, baseReserve: bigint): bigint {
+  const entries = 2 + trustedTokens(plan, passphrase).length + 2 + (plan.exit ? 1 : 0);
+  return BigInt(entries) * baseReserve;
 }
 
 /** Throws if `to` cannot be the wallet of a deposit address. */
@@ -111,6 +138,12 @@ export function validatePlan(plan: Plan, forwarder: string): void {
       'gap_after_one_miss',
       'Each renewal must outlive two waits, or a single missed renewal stops deliveries.',
     );
+  }
+  if (plan.life > MAX_LIFE) {
+    throw new PlanError('life_too_long', `A renewal can last ${MAX_LIFE} ledgers at most.`);
+  }
+  if (plan.base <= 0n || plan.base >= MAX_BASE) {
+    throw new PlanError('sequence_out_of_range', 'The sequence numbers of the chain are out of range.');
   }
   if (plan.start + plan.links * plan.every + plan.life > MAX_U32) {
     throw new PlanError('schedule_overflow', 'The chain runs past the last possible ledger number.');

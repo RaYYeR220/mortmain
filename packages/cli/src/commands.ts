@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
-import { Keypair, Operation, StrKey, type Asset } from '@stellar/stellar-sdk';
+import { Asset, Keypair, Operation, StrKey } from '@stellar/stellar-sdk';
 import {
   Client,
   CourierError,
@@ -14,9 +14,11 @@ import {
   courierToJson,
   hashOf,
   loadChain,
+  missingReserve,
   openAddress,
   openCourier,
   parseAsset,
+  recover,
   renew,
   sweepAll,
   type Chain,
@@ -29,7 +31,7 @@ import { amountText, parseAmount, receiptLine, reportLines, toJson } from './out
 export const HELP = `mortmain: Stellar deposit addresses with no usable key
 
   new --to C...            Open an address that delivers only to this wallet
-      --asset ASSET          Token to accept, repeatable (default: USDC and XLM)
+      --asset ASSET          Token to accept, repeatable (default: USDC). XLM always is
       --exit-key G...        Recovery key, off by default. Shown by every audit
       --exit-gap N           Ledgers without activity before it works
       --show-dead-key        Print the key. It has no power
@@ -40,6 +42,8 @@ export const HELP = `mortmain: Stellar deposit addresses with no usable key
   keep G...                Renew, deliver and extend storage, again and again
       --once                 One round
       --interval N           Seconds between rounds (default: 60)
+  recover G...             Take over an idle address with its recovery key, which is
+                           read from MORTMAIN_RECOVERY. Ends the renewals for good
   send --to G... --from C... --amount N
                            Pay an exchange from a contract wallet
       --asset ASSET          Default: USDC
@@ -84,6 +88,8 @@ interface Context {
   flags: Flags;
   target: string | undefined;
   payer: () => Promise<Keypair>;
+  /** The secret key in this environment variable. */
+  secret: (name: string) => Keypair | undefined;
   /** Prints for people; silent with --json. */
   say: (line: string) => void;
   /** Prints the result for programs; silent without --json. */
@@ -124,11 +130,11 @@ function assetNames(ctx: Context, chain: Chain): (token: string) => string {
 async function open(ctx: Context): Promise<number> {
   const { client, flags, say } = ctx;
   const to = required(flags.to, '--to');
-  const assets = (flags.asset ?? ['USDC', 'XLM']).map((a) => parseAsset(client.net, a));
+  const assets = (flags.asset ?? ['USDC']).map((a) => parseAsset(client.net, a));
   const exitKey = flags['exit-key'];
   const exit = exitKey && { key: exitKey, gap: wholeNumber(required(flags['exit-gap'], '--exit-gap'), '--exit-gap') };
 
-  const labels = { born: 'born without a usable key', armed: 'first renewal', recorded: 'plan stored' };
+  const labels = { born: 'born without a usable key', armed: 'first renewal' };
   const opened = await openAddress(client, {
     to,
     assets,
@@ -136,7 +142,7 @@ async function open(ctx: Context): Promise<number> {
     ...(exit && { exit }),
     onStep: (step, receipt) => say(receiptLine(labels[step], receipt, client.net.name)),
   });
-  const names = assets.map((a) => (a.isNative() ? 'XLM' : a.code)).join(', ');
+  const names = [...new Set([...assets, Asset.native()].map((a) => (a.isNative() ? 'XLM' : a.code)))].join(', ');
   if (opened.ok) say(`\n${opened.address}\nAccepts ${names} and delivers only to ${to}.`);
   const deadKey = flags['show-dead-key'] ? { deadKey: opened.deadKey } : {};
   if (deadKey.deadKey) say(`Its key, which has no power: ${opened.deadKey}`);
@@ -173,6 +179,10 @@ async function runRenewals(ctx: Context, chain: Chain): Promise<boolean> {
     ctx.say(receiptLine(`link ${step.link} ${step.kind === 'arm' ? 'renewed' : 'unlocked'}`, receipt, ctx.client.net.name));
   }
   if (done.length === 0) ctx.say('Nothing to renew yet.');
+  if (done.at(-1)?.receipt.code === 'low_reserve') {
+    const missing = amountText(await missingReserve(ctx.client, chain));
+    ctx.say(`The network now asks accounts to hold more XLM. Send ${missing} XLM to the address, then renew it.`);
+  }
   ctx.result({ renewals: done.map(({ step, receipt }) => ({ link: step.link, kind: step.kind, ...receipt })) });
   return done.every((d) => d.receipt.ok);
 }
@@ -200,6 +210,16 @@ async function keep(ctx: Context): Promise<number> {
     if (ctx.flags.once) return ok && storage.ok ? 0 : 1;
     await pause(interval);
   }
+}
+
+async function takeOver(ctx: Context): Promise<number> {
+  const key = ctx.secret('MORTMAIN_RECOVERY');
+  if (!key) throw new UsageError('Set MORTMAIN_RECOVERY to the secret key the address was opened with as --exit-key.');
+  const chain = await chainOf(ctx);
+  const receipt = await recover(ctx.client, chain, key, await ctx.payer());
+  ctx.say(receiptLine(`${key.publicKey()} now controls ${chain.input.address}`, receipt, ctx.client.net.name));
+  ctx.result(receipt);
+  return receipt.ok ? 0 : 1;
 }
 
 /** Follows a courier until the money has arrived somewhere. */
@@ -287,6 +307,7 @@ const COMMANDS: Record<string, (ctx: Context) => Promise<number>> = {
   renew: async (ctx) => ((await runRenewals(ctx, await chainOf(ctx))) ? 0 : 1),
   sweep: async (ctx) => ((await runSweeps(ctx, await chainOf(ctx))) ? 0 : 1),
   keep,
+  recover: takeOver,
   send,
   resume,
 };
@@ -320,12 +341,14 @@ export async function run(
     const client = new Client(net);
     const say = (line: string) => flags.json || io.out(`${line}\n`);
     let payer: Promise<Keypair> | undefined;
+    const secret = (variable: string) => {
+      const text = io.env[variable];
+      if (text && !StrKey.isValidEd25519SecretSeed(text)) throw new UsageError(`${variable} is not a valid secret key.`);
+      return text ? Keypair.fromSecret(text) : undefined;
+    };
     const findPayer = async () => {
-      const secret = io.env['MORTMAIN_PAYER'];
-      if (secret) {
-        if (!StrKey.isValidEd25519SecretSeed(secret)) throw new UsageError('MORTMAIN_PAYER is not a valid secret key.');
-        return Keypair.fromSecret(secret);
-      }
+      const own = secret('MORTMAIN_PAYER');
+      if (own) return own;
       if (net.name === 'mainnet') throw new UsageError('Set MORTMAIN_PAYER to a funded secret key.');
       say('No MORTMAIN_PAYER set: a free testnet account pays the fees.');
       return client.throwawayAccount();
@@ -335,6 +358,7 @@ export async function run(
       flags,
       target,
       payer: () => (payer ??= findPayer()),
+      secret,
       say,
       result: (value) => flags.json && io.out(`${toJson(value)}\n`),
     });

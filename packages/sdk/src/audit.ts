@@ -4,9 +4,9 @@ import type { AccountView, Client } from './client.js';
 import { deriveChain, hashOf, toHex, type Chain } from './derive.js';
 import { bornClean, horizon, readHistory, type History } from './history.js';
 import type { Network } from './network.js';
-import { PlanError, type Plan } from './plan.js';
+import { PlanError, renewalReserve, trustedTokens, type Plan } from './plan.js';
 import { allowanceKey, codeKey, instanceKey } from './resources.js';
-import { expectedSigners, openLink } from './schedule.js';
+import { expectedSigners, openLink, renewalsLeft } from './schedule.js';
 
 export type Status = 'pass' | 'warn' | 'fail' | 'unknown';
 
@@ -19,6 +19,7 @@ export type CheckId =
   | 'reserve'
   | 'trustlines'
   | 'allowance-live'
+  | 'time-left'
   | 'storage-ttl'
   | 'born-clean'
   | 'recovery-exit';
@@ -45,6 +46,7 @@ export interface AuditReport {
   armedUntil?: number;
   /** Ledger at which the next renewal opens. Absent after the last one. */
   nextOpensAt?: number;
+  /** Renewals that can still be run. */
   linksLeft?: number;
 }
 
@@ -61,12 +63,18 @@ export interface Trustline {
 export interface ChainFacts {
   address: string;
   ledger: number;
+  /** What an account has to keep per entry today, in stroops. */
+  baseReserve: bigint;
   account?: AccountView;
   plan?: { plan: Plan; liveUntil: number };
   /** Wasm hash the forwarder contract runs, hex. */
   forwarderCode?: string;
   /** Last ledger the forwarder's instance and code are live. */
   forwarderLiveUntil?: number;
+  /** Last ledger the token contracts are all live. */
+  tokensLiveUntil?: number;
+  /** Per token contract id, whether its issuer lets the wallet have it. */
+  walletMayHold: Record<string, boolean>;
   /** Allowance of the forwarder per token contract id. */
   allowances: Record<string, { amount: bigint; until: number }>;
   trustlines?: Trustline[];
@@ -74,13 +82,15 @@ export interface ChainFacts {
 }
 
 const LEDGERS_PER_DAY = 17_280;
-const BASE_RESERVE = 5_000_000n;
+const LEDGERS_PER_YEAR = 365.25 * LEDGERS_PER_DAY;
 const STORAGE_WARNING = 14 * LEDGERS_PER_DAY;
 
 const days = (ledgers: number) => {
   const n = Math.floor(ledgers / LEDGERS_PER_DAY);
   return n < 1 ? `${ledgers} ledgers` : `${n} day${n === 1 ? '' : 's'}`;
 };
+const span = (ledgers: number) =>
+  ledgers < LEDGERS_PER_YEAR ? days(ledgers) : `${Number((ledgers / LEDGERS_PER_YEAR).toFixed(ledgers < 10 * LEDGERS_PER_YEAR ? 1 : 0))} years`;
 const xlm = (stroops: bigint) => `${Number(stroops) / 1e7} XLM`;
 
 /** Reaches a verdict from facts alone. Makes no network calls. */
@@ -148,7 +158,7 @@ export function judge(net: Network, facts: ChainFacts): AuditReport {
   }
 
   const native = Asset.native().contractId(net.passphrase);
-  const classic = plan.tokens.filter((t) => t !== native);
+  const classic = trustedTokens(plan, net.passphrase);
 
   const entries = account.signers.length + classic.length;
   const attached = [
@@ -166,8 +176,7 @@ export function judge(net: Network, facts: ChainFacts): AuditReport {
       : 'No sponsor, no offers, no data: only its trustlines and its renewal chain.',
   );
 
-  // Between renewals the account holds two chain signers, plus the exit if there is one.
-  const needed = BigInt(2 + classic.length + 2 + (plan.exit ? 1 : 0)) * BASE_RESERVE;
+  const needed = renewalReserve(plan, net.passphrase, facts.baseReserve);
   const funded = account.xlm >= plan.floor && plan.floor >= needed;
   check(
     'reserve',
@@ -180,23 +189,28 @@ export function judge(net: Network, facts: ChainFacts): AuditReport {
 
   const lines = facts.trustlines;
   if (!lines) {
-    check('trustlines', 'It can receive its tokens', 'unknown', 'The history server did not answer.');
+    check('trustlines', 'Its tokens can pass through', 'unknown', 'The history server did not answer.');
   } else {
     const missing = classic.filter((t) => !lines.some((l) => l.token === t && l.authorized));
     const extra = lines.filter((l) => !classic.includes(l.token)).map((l) => l.code);
     const clawback = lines.filter((l) => l.clawback).map((l) => l.code);
     const names = [...(plan.tokens.includes(native) ? ['XLM'] : []), ...lines.map((l) => l.code)].join(', ');
-    if (missing.length || extra.length) {
-      const parts = [
-        missing.length && `cannot hold ${missing.join(', ')}`,
-        extra.length && `also holds ${extra.join(', ')}, which would get stuck`,
-      ];
-      check('trustlines', 'It can receive its tokens', 'fail', `The address ${parts.filter(Boolean).join(' and ')}.`);
-    } else if (clawback.length) {
-      check('trustlines', 'It can receive its tokens', 'warn', `Accepts ${names}. The issuer of ${clawback.join(', ')} can take tokens back.`);
-    } else {
-      check('trustlines', 'It can receive its tokens', 'pass', `Accepts ${names}.`);
-    }
+    const refused = classic.filter((t) => !facts.walletMayHold[t]);
+    const problems = [
+      missing.length && `The address cannot hold ${missing.join(', ')}.`,
+      extra.length && `The address also holds ${extra.join(', ')}, which would get stuck.`,
+      refused.length && `The issuer does not let the wallet have ${refused.join(', ')}.`,
+    ].filter((x) => !!x);
+    const notes = [
+      clawback.length && `The issuer of ${clawback.join(', ')} can take tokens back.`,
+      !plan.tokens.includes(native) && 'It does not list XLM, so XLM sent to it would stay there for good.',
+    ].filter((x) => !!x);
+    check(
+      'trustlines',
+      'Its tokens can pass through',
+      problems.length ? 'fail' : notes.length ? 'warn' : 'pass',
+      problems.length ? problems.join(' ') : [`Accepts ${names}.`, ...notes].join(' '),
+    );
   }
 
   const untils = plan.tokens.map((t) => {
@@ -216,11 +230,25 @@ export function judge(net: Network, facts: ChainFacts): AuditReport {
         : 'The last renewal has run out and none are left, so nothing can be delivered from here again.',
   );
 
-  const liveUntil = Math.min(bound.liveUntil, facts.forwarderLiveUntil ?? 0);
+  const left = chain ? renewalsLeft(chain, account.sequence) : 0;
+  if (chain) {
+    const ends = Math.max(armedUntil, left > 0 ? chain.links.at(-1)!.until : 0) - ledger;
+    const status = left === 0 || ends <= 0 ? 'fail' : ends < LEDGERS_PER_YEAR ? 'warn' : 'pass';
+    check(
+      'time-left',
+      'It lasts',
+      status,
+      status === 'fail'
+        ? `No renewals are left. Money that arrives ${ends > 0 ? `in more than ${days(ends)}` : 'now'} is lost.`
+        : `${left} renewal${left === 1 ? '' : 's'} left, enough for ${span(ends)}.${status === 'warn' ? ' Move to a new address before then.' : ''}`,
+    );
+  }
+
+  const liveUntil = Math.min(bound.liveUntil, facts.forwarderLiveUntil ?? 0, facts.tokensLiveUntil ?? 0);
   const stored = liveUntil - ledger;
   check(
     'storage-ttl',
-    'Its records are not about to be archived',
+    'Nothing it needs is about to be archived',
     stored > STORAGE_WARNING ? 'pass' : 'warn',
     stored > STORAGE_WARNING
       ? `Kept for another ${days(stored)}.`
@@ -266,10 +294,9 @@ export function judge(net: Network, facts: ChainFacts): AuditReport {
   const result: AuditReport = { ...report, verdict, summary, plan };
   if (armedUntil > 0) result.armedUntil = armedUntil;
   if (chain) {
-    const open = openLink(chain, ledger);
-    const next = chain.links[open + 1];
+    const next = chain.links[openLink(chain, ledger) + 1];
     if (next) result.nextOpensAt = next.opensAt;
-    result.linksLeft = plan.links - open - 1;
+    result.linksLeft = left;
   }
   return result;
 }
@@ -289,21 +316,26 @@ export async function readFacts(client: Client, address: string): Promise<ChainF
   const [account, plan, latest] = await Promise.all([
     client.account(address),
     client.boundPlan(address),
-    client.latestLedger(),
+    client.latest(),
   ]);
-  const facts: ChainFacts = { address, ledger: latest, allowances: {} };
+  const facts: ChainFacts = { address, ...latest, allowances: {}, walletMayHold: {} };
   if (account) facts.account = account;
   if (!account || !plan) return facts;
   facts.plan = plan;
 
   const tokens = plan.plan.tokens.filter((t) => StrKey.isValidContract(t));
-  const [shared, allowances, details, past] = await Promise.all([
+  const { to } = plan.plan;
+  const [shared, tokensLiveUntil, mayHold, allowances, details, past] = await Promise.all([
     rpc.getLedgerEntries(instanceKey(net.forwarder), codeKey(net.wasmHash)),
+    client.contractsLiveUntil(tokens),
+    Promise.all(tokens.map((t) => client.mayHold(to, t))),
     rpc.getLedgerEntries(...tokens.map((t) => allowanceKey(t, address, net.forwarder))),
     horizon<HorizonAccount>(net, `/accounts/${address}`),
     readHistory(net, address),
   ]);
 
+  facts.tokensLiveUntil = tokensLiveUntil;
+  tokens.forEach((t, i) => (facts.walletMayHold[t] = mayHold[i]!));
   if (shared.entries.length === 2) {
     facts.forwarderLiveUntil = Math.min(...shared.entries.map((e) => e.liveUntilLedgerSeq ?? 0));
   }

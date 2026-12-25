@@ -7,9 +7,10 @@ import {
   hash,
   nativeToScVal,
   xdr,
+  type Keypair,
 } from '@stellar/stellar-sdk';
 import { planToScVal, validatePlan, type Plan } from './plan.js';
-import { ARM_RESOURCE_FEE, armTransactionData } from './resources.js';
+import { armFee, armTransactionData } from './resources.js';
 
 const I128_MAX = (1n << 127n) - 1n;
 /** The recovery transaction sits far above every link, so using it ends the chain. */
@@ -64,6 +65,13 @@ export function withFee(tx: Transaction, fee: number, passphrase: string): Trans
   );
 }
 
+/** A signed copy. Chains are shared between callers, so their transactions stay as derived. */
+export function withSignature(tx: Transaction, key: Keypair): Transaction {
+  const copy = new Transaction(tx.toEnvelope(), tx.networkPassphrase);
+  copy.sign(key);
+  return copy;
+}
+
 const addSigner = (tx: Transaction) => Operation.setOptions({ signer: { preAuthTx: tx.hash(), weight: 1 } });
 const dropSigner = (tx: Transaction) => Operation.setOptions({ signer: { preAuthTx: tx.hash(), weight: 0 } });
 
@@ -86,11 +94,11 @@ export function addressTx(o: {
 }
 
 /**
- * The three ends an allowance may get, longest first: all of `life`, three quarters
- * of it, or half. The forwarder takes the longest one the network allows that day.
+ * The four ends an allowance may get, longest first: all of `life`, three quarters,
+ * half, or a quarter. The forwarder takes the longest one the network allows that day.
  */
 export function lifetimes(until: number, life: number): number[] {
-  return [0, 1, 2].map((quarters) => Math.max(0, until - Math.floor(life / 4) * quarters));
+  return [0, 1, 2, 3].map((quarters) => Math.max(0, until - Math.floor(life / 4) * quarters));
 }
 
 /** The `arm` call, its authorisation and its limits, built from public data alone. */
@@ -132,7 +140,7 @@ export function buildArmTx(
       armTransactionData({ forwarder, address, wasmHash: input.wasmHash, tokens: plan.tokens }),
     )
     .build();
-  return withFee(tx, ARM_RESOURCE_FEE, passphrase);
+  return withFee(tx, armFee(plan.tokens.length), passphrase);
 }
 
 /**
@@ -173,6 +181,8 @@ export function deriveChain(input: DeriveInput): Chain {
   if (plan.exit) {
     const tx = addressTx({ address, passphrase, sequence: plan.base + EXIT_OFFSET, opensAt: 0 })
       .setMinAccountSequenceLedgerGap(plan.exit.gap)
+      // Without this, any stranger could end a chain that rested for long enough.
+      .setExtraSigners([plan.exit.key])
       .addOperation(Operation.setOptions({ signer: { ed25519PublicKey: plan.exit.key, weight: 1 } }))
       .build();
     chain.exitTx = withFee(tx, 0, passphrase);

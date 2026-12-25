@@ -25,7 +25,7 @@ describe('help', () => {
   it('names every command', async () => {
     const { code, out } = await cli('--help');
     expect(code).toBe(0);
-    for (const name of ['new', 'audit', 'derive', 'renew', 'sweep', 'keep', 'send', 'resume']) {
+    for (const name of ['new', 'audit', 'derive', 'renew', 'sweep', 'keep', 'recover', 'send', 'resume']) {
       expect(out).toMatch(new RegExp(`^  ${name} `, 'm'));
     }
   });
@@ -58,6 +58,7 @@ describe('wrong usage exits 2 and says why, before touching the network', () => 
     [`send --to ${CLASSIC} --from ${WALLET} --amount 1 --memo a --memo-id 1`, /either --memo or --memo-id/],
     [`send --to ${CLASSIC} --from ${WALLET} --amount 1`, /lose a payment without a memo/],
     [`keep ${CLASSIC} --interval 0`, /whole number above zero/],
+    [`recover ${CLASSIC}`, /MORTMAIN_RECOVERY/],
   ];
   it.each(cases)('%s', async (args, message) => {
     const { code, err } = await cli(args);
@@ -66,9 +67,11 @@ describe('wrong usage exits 2 and says why, before touching the network', () => 
   });
 
   it('never repeats a malformed payer key', async () => {
-    const { code, err, out } = await cli(`renew ${CLASSIC}`, { MORTMAIN_PAYER: `${PAYER}X` });
-    expect(code).toBeGreaterThan(0);
-    expect(out + err).not.toContain(PAYER);
+    for (const [command, name] of [['renew', 'MORTMAIN_PAYER'], ['recover', 'MORTMAIN_RECOVERY']]) {
+      const { code, err, out } = await cli(`${command} ${CLASSIC}`, { [name!]: `${PAYER}X` });
+      expect(code).toBeGreaterThan(0);
+      expect(out + err).not.toContain(PAYER);
+    }
   });
 });
 

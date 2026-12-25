@@ -19,7 +19,13 @@ describe('newPlan', () => {
   it('is valid and opens right away', () => {
     const { plan } = birth();
     expect(() => validatePlan(plan, FORWARDER)).not.toThrow();
-    expect(plan).toMatchObject({ start: 1_000, tokens: [USDC_ID, XLM_ID], floor: 40_000_000n, base: 2_000n << 32n });
+    expect(plan).toMatchObject({ start: 1_000, tokens: [USDC_ID, XLM_ID], floor: 60_000_000n, base: 2_000n << 32n });
+  });
+
+  it('always accepts XLM, which anybody can send without asking', () => {
+    const tokens = (list: Asset[]) => newPlan({ net, latestLedger: 999, to: WALLET, assets: list }).tokens;
+    expect(tokens([USDC])).toEqual([USDC_ID, XLM_ID]);
+    expect(tokens([Asset.native(), USDC])).toEqual([XLM_ID, USDC_ID]);
   });
 });
 
@@ -38,7 +44,7 @@ describe('buildBirth', () => {
 
   it('starts with exactly the reserve and expires if it is delayed', () => {
     const { tx } = birth();
-    expect((tx.operations[0] as Operation.CreateAccount).startingBalance).toBe('4.0000000');
+    expect((tx.operations[0] as Operation.CreateAccount).startingBalance).toBe('6.0000000');
     expect(tx.ledgerBounds).toEqual({ minLedger: 0, maxLedger: 1_120 });
   });
 });

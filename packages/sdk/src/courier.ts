@@ -21,6 +21,8 @@ export const REFUND_AFTER = 720;
 export const CLOSE_AFTER = 2_880;
 /** Longest wait a courier may impose before money can go back: 30 days. */
 const MAX_REFUND_AFTER = 518_400;
+/** How long after the refund opens its contracts have to stay in storage: a week. */
+const REFUND_MARGIN = 120_960;
 const BASE_RESERVE = 5_000_000n;
 const MAX_MEMO_BYTES = 28;
 
@@ -203,6 +205,10 @@ export async function openCourier(
 ): Promise<{ courier: Courier; receipt: Receipt }> {
   const { funder, ...rest } = o;
   await client.requireContracts([o.asset]);
+  // There is only one refund, so nothing it reads may be archived when it opens.
+  const lasting = (o.refundAfter ?? REFUND_AFTER) + 2 * REFUND_MARGIN;
+  const awake = await client.wakeContracts([o.asset.contractId(client.net.passphrase)], funder, { lasting });
+  if (!awake.ok) throw new Error(`The contracts behind a refund could not be kept in storage: ${awake.code}.`);
   const key = Keypair.random();
   const courier = deriveCourier({
     ...rest,
@@ -266,14 +272,22 @@ export async function checkDestination(
 /** What the wallet checks before it pays a courier that somebody else opened. */
 export async function checkCourier(client: Client, courier: Courier): Promise<Finding> {
   const { address, net } = courier.input;
-  const [account, ledger, refundable, history] = await Promise.all([
+  const { tokens } = courier.plan;
+  const [account, ledger, refundable, storedUntil, problem, history] = await Promise.all([
     client.account(address),
     client.latestLedger(),
-    client.areStellarAssets(courier.plan.tokens),
+    client.areStellarAssets(tokens),
+    client.contractsLiveUntil(tokens),
+    client.rehearse(courier.refund),
     readHistory(net, address),
   ]);
   if (!account) return { status: 'fail', detail: 'The courier does not exist.' };
   if (!refundable) return { status: 'fail', detail: 'The token has no contract yet, so a refund could not work.' };
+  // An address that was armed before, deleted and born again is still bound to its first plan.
+  if (problem) return { status: 'fail', detail: `A refund would fail and lock the money in: ${problem}.` };
+  if (storedUntil < courier.refundOpensAt + REFUND_MARGIN) {
+    return { status: 'fail', detail: 'A contract could be archived before the refund opens. Extend its storage first.' };
+  }
   if (courier.opensAt > ledger + 2 * COURIER_WINDOW + 1 || courier.refundOpensAt > ledger + MAX_REFUND_AFTER) {
     return { status: 'fail', detail: 'The courier starts too far in the future and would hold the money until then.' };
   }
@@ -317,12 +331,17 @@ export async function deliver(client: Client, courier: Courier, payer: Keypair):
   return blocked ? client.sponsor(courier.payOnly, payer) : first;
 }
 
-/** Returns what is left on the courier to the wallet. Works from `refundOpensAt` on. */
+/**
+ * Returns what is left on the courier to the wallet. Works from `refundOpensAt` on,
+ * for about 173 days: the permission it needs cannot be signed for longer.
+ */
 export async function refund(client: Client, courier: Courier, payer: Keypair): Promise<Receipt> {
   if (!(await client.boundPlan(courier.input.address))) {
     // There is only one refund, so it must not fail on an archived contract.
     const awake = await client.wakeContracts(courier.plan.tokens, payer);
     if (!awake.ok) return awake;
+    const problem = await client.rehearse(courier.refund);
+    if (problem) return { ok: false, hash: '', code: problem };
     const receipt = await client.sponsor(courier.refund, payer);
     if (!receipt.ok) return receipt;
   }

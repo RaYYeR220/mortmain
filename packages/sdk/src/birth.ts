@@ -13,20 +13,22 @@ export function newPlan(o: {
   latestLedger: number;
   /** The wallet that receives everything. */
   to: string;
+  /** XLM is added if it is missing: anybody can send it, so it has to have a way out. */
   assets: Asset[];
   schedule?: Partial<Pick<Plan, 'every' | 'life' | 'links'>>;
   exit?: Plan['exit'];
 }): Plan {
   const start = o.latestLedger + 1;
+  const assets = o.assets.some((a) => a.isNative()) ? o.assets : [...o.assets, Asset.native()];
   const plan: Plan = {
     to: o.to,
-    tokens: o.assets.map((a) => a.contractId(o.net.passphrase)),
+    tokens: assets.map((a) => a.contractId(o.net.passphrase)),
     start,
     every: o.schedule?.every ?? EVERY,
     life: o.schedule?.life ?? LIFE,
     links: o.schedule?.links ?? LINKS,
     base: BigInt(start + BASE_LEAD) << 32n,
-    floor: floorFor(o.assets.filter((a) => !a.isNative()).length),
+    floor: floorFor(assets.filter((a) => !a.isNative()).length),
   };
   if (o.exit) plan.exit = o.exit;
   return plan;

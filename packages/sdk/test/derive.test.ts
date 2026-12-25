@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { Networks, type Operation, type Transaction, type xdr } from '@stellar/stellar-sdk';
+import { Networks, StrKey, type Operation, type Transaction, type xdr } from '@stellar/stellar-sdk';
 import { deriveChain, hashOf, lifetimes, type DeriveInput } from '../src/derive.js';
 import { PlanError, type Plan } from '../src/plan.js';
+import { armFee } from '../src/resources.js';
 import { ADDRESS, FORWARDER, RECOVERY, USDC_ID, WASM, XLM_ID, samplePlan } from './fixtures.js';
 
 const input = (change: Partial<Plan> = {}): DeriveInput => ({
@@ -83,7 +84,7 @@ describe('deriveChain', () => {
     });
   });
 
-  it('authorises three lifetimes, and the shortest still reaches the next renewal', () => {
+  it('authorises four lifetimes, down to what the network rules always allow', () => {
     const plan = samplePlan({ links: 2 });
     const [link] = deriveChain(input({ links: 2 })).links;
     const [op] = link!.armTx.operations as Operation.InvokeHostFunction[];
@@ -92,22 +93,25 @@ describe('deriveChain', () => {
       return (args.at(-1) as xdr.ScValU32).u32;
     });
     const ends = lifetimes(link!.until, plan.life);
-    expect(ends).toEqual([link!.until, link!.until - 750_000, link!.until - 1_500_000]);
+    expect(ends).toEqual([0, 750_000, 1_500_000, 2_250_000].map((less) => link!.until - less));
     expect(calls).toEqual(ends.flatMap((end) => plan.tokens.map(() => end)));
     expect(ends[2]).toBeGreaterThan(link!.opensAt + plan.every);
+    expect(ends[3]! - link!.opensAt).toBeLessThan(1_054_080);
   });
 
   it('sets fees that only a sponsor can cover', () => {
     for (const { signerTx, armTx } of deriveChain(input({ links: 3 })).links) {
       if (signerTx) expect(signerTx.fee).toBe('0');
-      expect(armTx.fee).toBe('50000000');
+      expect(armTx.fee).toBe(String(armFee(2)));
     }
   });
 
-  it('adds the recovery key only through a transaction that waits', () => {
+  it('adds the recovery key only through a transaction that waits and that the key itself signs', () => {
     expect(deriveChain(input({ links: 2 })).exitTx).toBeUndefined();
     const { exitTx } = deriveChain(input({ links: 2, exit: { key: RECOVERY, gap: 5_000_000 } }));
     expect(exitTx!.minAccountSequenceLedgerGap).toBe(5_000_000);
+    const required = conditionsOf(exitTx!).extraSigners as xdr.SignerKeyEd25519[];
+    expect(required.map((s) => StrKey.encodeEd25519PublicKey(s.ed25519.toXdr() as never))).toEqual([RECOVERY]);
     expect((exitTx!.operations[0] as Operation.SetOptions).signer).toMatchObject({
       ed25519PublicKey: RECOVERY,
       weight: 1,

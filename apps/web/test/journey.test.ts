@@ -17,7 +17,7 @@ function network(changes: Partial<Operations> = {}) {
     createWallet: vi.fn(async () => ({ address: 'CWALLET', receipt: done })),
     checkWallet: vi.fn(),
     openDeposit: vi.fn(async (_a, _w, onStep) => {
-      for (const step of ['born', 'armed', 'recorded'] as const) onStep(step, done);
+      for (const step of ['born', 'armed'] as const) onStep(step, done);
       return { ok: true, address: 'GDEPOSIT', deadKey: 'SDEAD' };
     }),
     withdraw: vi.fn(async () => done),
@@ -47,7 +47,7 @@ describe('the whole trip', () => {
     await journey.deliver();
     await journey.send(order);
     expect(steps(journey)).toEqual([
-      'wallet-created', 'born', 'armed', 'recorded', 'withdrawn', 'delivered', 'courier-opened', 'courier-paid', 'exchange-paid',
+      'wallet-created', 'born', 'armed', 'withdrawn', 'delivered', 'courier-opened', 'courier-paid', 'exchange-paid',
     ]);
     expect(journey.get().trip.courier?.outcome).toBe('delivered');
     expect(journey.get().busy).toBeUndefined();

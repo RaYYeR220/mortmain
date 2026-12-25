@@ -1,7 +1,10 @@
 import { Address, Contract, SorobanDataBuilder, nativeToScVal, xdr } from '@stellar/stellar-sdk';
 
-/** Paid by whoever sponsors a renewal; the unused part is refunded. More than 20 times today's price. */
-export const ARM_RESOURCE_FEE = 50_000_000;
+/**
+ * Most a renewal may cost, in stroops. Its sponsor needs that much but gets the unused
+ * part back. Rent is what grows, up to ten times until the network's state is full.
+ */
+export const armFee = (tokens: number): number => 40_000_000 + 30_000_000 * tokens;
 
 const symbol = (s: string) => nativeToScVal(s, { type: 'symbol' });
 
@@ -71,9 +74,9 @@ export function armFootprint(o: {
 /** Limits written into every renewal. Fixed by the spec, with room to spare over what a renewal uses. */
 export function armResources(tokens: number) {
   return {
-    instructions: 2_000_000 + 1_000_000 * tokens,
-    diskReadBytes: 1_000,
-    writeBytes: 1_500 + 500 * tokens,
+    instructions: 10_000_000 + 5_000_000 * tokens,
+    diskReadBytes: 5_000,
+    writeBytes: 5_000 + 2_000 * tokens,
   };
 }
 
@@ -83,6 +86,6 @@ export function armTransactionData(o: Parameters<typeof armFootprint>[0]): xdr.S
   return new SorobanDataBuilder()
     .setFootprint(readOnly, readWrite)
     .setResources(r.instructions, r.diskReadBytes, r.writeBytes)
-    .setResourceFee(ARM_RESOURCE_FEE)
+    .setResourceFee(armFee(o.tokens.length))
     .build();
 }
