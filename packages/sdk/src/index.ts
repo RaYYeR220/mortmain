@@ -5,3 +5,4 @@ export * from './derive.js';
 export * from './birth.js';
 export * from './schedule.js';
 export * from './client.js';
+export * from './audit.js';
