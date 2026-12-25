@@ -1,0 +1,244 @@
+import {
+  Address,
+  BASE_FEE,
+  FeeBumpTransaction,
+  Keypair,
+  Operation,
+  SorobanDataBuilder,
+  StrKey,
+  Transaction,
+  TransactionBuilder,
+  rpc,
+  scValToNative,
+  xdr,
+} from '@stellar/stellar-sdk';
+import { toHex } from './derive.js';
+import type { Network } from './network.js';
+import { LIFE, planFromScVal, type Plan } from './plan.js';
+import { codeKey, instanceKey, planKey } from './resources.js';
+
+/** Errors of the forwarder contract, by number. */
+export const FORWARDER_ERRORS: Record<number, string> = {
+  1: 'plan_mismatch',
+  2: 'not_armed',
+  3: 'nothing_to_sweep',
+  4: 'bad_plan',
+  5: 'token_not_listed',
+};
+
+export interface Receipt {
+  ok: boolean;
+  /** Absent when the network refused the transaction before it had a place in a ledger. */
+  ledger?: number;
+  hash: string;
+  /** Why it failed, for example `tx_bad_auth` or `payment_no_trust`. */
+  code?: string;
+  returnValue?: unknown;
+}
+
+export interface Signer {
+  type: 'ed25519' | 'preauth' | 'other';
+  /** Hex hash for pre-authorised transactions, G-address for keys. */
+  key: string;
+  weight: number;
+}
+
+export interface AccountView {
+  sequence: bigint;
+  /** Stroops. */
+  xlm: bigint;
+  masterWeight: number;
+  thresholds: [low: number, medium: number, high: number];
+  signers: Signer[];
+  subentries: number;
+  /** Reserves of this account paid by somebody else. */
+  sponsored: number;
+}
+
+type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
+
+/** Reduces a transaction result to the one code that explains it. */
+export function resultCode(json: Json): string {
+  if (typeof json === 'string') return json;
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return 'unknown';
+  const inner = json['tx_fee_bump_inner_failed'] ?? json['tx_fee_bump_inner_success'];
+  if (inner && typeof inner === 'object' && !Array.isArray(inner)) {
+    return resultCode((inner['result'] as { [key: string]: Json })['result']!);
+  }
+  const ops = json['tx_failed'];
+  if (Array.isArray(ops)) {
+    for (const op of ops) {
+      if (typeof op === 'string') return op;
+      const outcome = (op as { [key: string]: Json })['op_inner'];
+      const [entry] = Object.entries((outcome ?? op) as { [key: string]: Json });
+      if (entry && typeof entry[1] === 'string' && entry[1] !== 'success') return `${entry[0]}_${entry[1]}`;
+    }
+  }
+  return Object.keys(json)[0] ?? 'unknown';
+}
+
+/** Turns a host error into a readable code. */
+export function simulationCode(error: string): string {
+  const contract = /Error\(Contract, #(\d+)\)/.exec(error);
+  if (contract) return FORWARDER_ERRORS[Number(contract[1])] ?? `contract_error_${contract[1]}`;
+  return /Error\((\w+), (\w+)\)/.exec(error)?.slice(1).join('_').toLowerCase() ?? 'simulation_failed';
+}
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export class Client {
+  readonly rpc: rpc.Server;
+
+  constructor(readonly net: Network) {
+    this.rpc = new rpc.Server(net.rpcUrl);
+  }
+
+  async latestLedger(): Promise<number> {
+    return (await this.rpc.getLatestLedger()).sequence;
+  }
+
+  /** Sends a transaction and waits until the network has decided. */
+  async submit(tx: Transaction | FeeBumpTransaction): Promise<Receipt> {
+    const hash = toHex(tx.hash());
+    let sent = await this.rpc.sendTransaction(tx);
+    for (let i = 0; sent.status === 'TRY_AGAIN_LATER' && i < 5; i++) {
+      await pause(2_000);
+      sent = await this.rpc.sendTransaction(tx);
+    }
+    if (sent.status === 'ERROR') {
+      const result = sent.errorResult?.toJson() as { result: Json } | undefined;
+      return { ok: false, hash, code: result ? resultCode(result.result) : 'rejected' };
+    }
+    if (sent.status === 'TRY_AGAIN_LATER') return { ok: false, hash, code: 'network_busy' };
+
+    for (let i = 0; i < 60; i++) {
+      await pause(1_000);
+      const got = await this.rpc.getTransaction(hash);
+      if (got.status === rpc.Api.GetTransactionStatus.NOT_FOUND) continue;
+      if (got.status === rpc.Api.GetTransactionStatus.SUCCESS) {
+        const receipt: Receipt = { ok: true, hash, ledger: got.ledger };
+        if (got.returnValue) receipt.returnValue = scValToNative(got.returnValue);
+        return receipt;
+      }
+      const result = got.resultXdr.toJson() as { result: Json };
+      return { ok: false, hash, ledger: got.ledger, code: resultCode(result.result) };
+    }
+    return { ok: false, hash, code: 'timed_out' };
+  }
+
+  /** Signs and sends classic operations from `payer`. */
+  async send(payer: Keypair, operations: xdr.Operation[], extraSigners: Keypair[] = []): Promise<Receipt> {
+    const builder = new TransactionBuilder(await this.rpc.getAccount(payer.publicKey()), {
+      fee: String(Number(BASE_FEE) * 100),
+      networkPassphrase: this.net.passphrase,
+    }).setTimeout(120);
+    for (const op of operations) builder.addOperation(op);
+    const tx = builder.build();
+    tx.sign(payer, ...extraSigners);
+    return this.submit(tx);
+  }
+
+  /**
+   * Pays the fee of a transaction that is already authorised by its hash.
+   * `payer` gets no say over what the transaction does.
+   */
+  async sponsor(inner: Transaction, payer: Keypair): Promise<Receipt> {
+    const fee = BigInt(inner.fee) + BigInt(inner.operations.length + 1) * BigInt(BASE_FEE) * 100n;
+    const bump = TransactionBuilder.buildFeeBumpTransaction(payer, String(fee), inner, this.net.passphrase);
+    bump.sign(payer);
+    return this.submit(bump);
+  }
+
+  /** Calls a contract from `payer`, after a dry run that catches refusals for free. */
+  async invoke(payer: Keypair, contract: string, method: string, args: xdr.ScVal[]): Promise<Receipt> {
+    const op = Operation.invokeContractFunction({ contract, function: method, args });
+    return this.prepareAndSubmit(payer, op);
+  }
+
+  /** Delivers everything `address` holds of `token` to its wallet. Anyone may do this. */
+  async sweep(address: string, token: string, payer: Keypair): Promise<Receipt> {
+    return this.invoke(payer, this.net.forwarder, 'sweep', [
+      new Address(address).toScVal(),
+      new Address(token).toScVal(),
+    ]);
+  }
+
+  private async prepareAndSubmit(
+    payer: Keypair,
+    op: xdr.Operation,
+    data?: xdr.SorobanTransactionData,
+  ): Promise<Receipt> {
+    const builder = new TransactionBuilder(await this.rpc.getAccount(payer.publicKey()), {
+      fee: String(Number(BASE_FEE) * 100),
+      networkPassphrase: this.net.passphrase,
+    })
+      .addOperation(op)
+      .setTimeout(120);
+    if (data) builder.setSorobanData(data);
+    const built = builder.build();
+    const sim = await this.rpc.simulateTransaction(built);
+    if (rpc.Api.isSimulationError(sim)) return { ok: false, hash: '', code: simulationCode(sim.error) };
+    const tx = rpc.assembleTransaction(built, sim).build();
+    tx.sign(payer);
+    return this.submit(tx);
+  }
+
+  async account(address: string): Promise<AccountView | undefined> {
+    const key = xdr.LedgerKey.account(
+      new xdr.LedgerKeyAccount({ accountId: Keypair.fromPublicKey(address).xdrAccountId() }),
+    );
+    const [entry] = (await this.rpc.getLedgerEntries(key)).entries;
+    if (!entry) return undefined;
+    const { account } = entry.val as xdr.LedgerEntryDataAccount;
+    const [masterWeight, low, medium, high] = account.thresholds.toXdr() as unknown as number[];
+    const v1 = account.ext.type === 'v1' ? account.ext.v1 : undefined;
+    const v2 = v1?.ext.type === 'v2' ? v1.ext.v2 : undefined;
+    return {
+      sequence: BigInt(account.seqNum),
+      xlm: BigInt(account.balance),
+      masterWeight: masterWeight!,
+      thresholds: [low!, medium!, high!],
+      signers: account.signers.map(({ key: k, weight }): Signer => {
+        if (k.type === 'signerKeyTypePreAuthTx') return { type: 'preauth', key: toHex(k.preAuthTx.toXdr()), weight };
+        if (k.type === 'signerKeyTypeEd25519') {
+          return { type: 'ed25519', key: StrKey.encodeEd25519PublicKey(k.ed25519.toXdr() as never), weight };
+        }
+        return { type: 'other', key: k.type, weight };
+      }),
+      subentries: account.numSubEntries,
+      sponsored: v2?.numSponsored ?? 0,
+    };
+  }
+
+  /** The plan the forwarder has on record for `address`, and how long the record lives. */
+  async boundPlan(address: string): Promise<{ plan: Plan; liveUntil: number } | undefined> {
+    const [entry] = (await this.rpc.getLedgerEntries(planKey(this.net.forwarder, address))).entries;
+    if (!entry) return undefined;
+    const { contractData } = entry.val as xdr.LedgerEntryDataContractData;
+    return { plan: planFromScVal(contractData.val), liveUntil: entry.liveUntilLedgerSeq ?? 0 };
+  }
+
+  /**
+   * Keeps the forwarder and the plan of `address` in live storage for another
+   * 173 days, restoring them first if they were archived. Anyone may do this.
+   */
+  async extendStorage(address: string, payer: Keypair): Promise<Receipt> {
+    const { forwarder, wasmHash } = this.net;
+    const keys = [instanceKey(forwarder), codeKey(wasmHash), planKey(forwarder, address)];
+    const { entries, latestLedger } = await this.rpc.getLedgerEntries(...keys);
+    const archived = entries.some((e) => (e.liveUntilLedgerSeq ?? Infinity) < latestLedger);
+    if (archived) {
+      const restored = await this.prepareAndSubmit(
+        payer,
+        Operation.restoreFootprint({}),
+        new SorobanDataBuilder().setReadWrite(keys).build(),
+      );
+      if (!restored.ok) return restored;
+    }
+    return this.prepareAndSubmit(
+      payer,
+      Operation.extendFootprintTtl({ extendTo: LIFE }),
+      new SorobanDataBuilder().setReadOnly(keys).build(),
+    );
+  }
+}
