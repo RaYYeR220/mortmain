@@ -53,6 +53,10 @@ export interface AccountView {
   subentries: number;
   /** Reserves of this account paid by somebody else. */
   sponsored: number;
+  /** Reserves this account pays for others. */
+  sponsoring: number;
+  /** Stroops promised to open offers. */
+  sellingLiabilities: bigint;
 }
 
 type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
@@ -210,6 +214,8 @@ export class Client {
       }),
       subentries: account.numSubEntries,
       sponsored: v2?.numSponsored ?? 0,
+      sponsoring: v2?.numSponsoring ?? 0,
+      sellingLiabilities: BigInt(v1?.liabilities.selling ?? 0),
     };
   }
 

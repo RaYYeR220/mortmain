@@ -1,7 +1,7 @@
-import { Asset, StrKey, Transaction, TransactionBuilder, scValToNative, xdr } from '@stellar/stellar-sdk';
-import { birthOperations } from './birth.js';
+import { Asset, StrKey, TransactionBuilder, scValToNative, xdr } from '@stellar/stellar-sdk';
 import type { AccountView, Client } from './client.js';
 import { deriveChain, toHex, type Chain } from './derive.js';
+import { bornClean, type History } from './history.js';
 import type { Network } from './network.js';
 import { PlanError, type Plan } from './plan.js';
 import { allowanceKey, codeKey, instanceKey } from './resources.js';
@@ -14,7 +14,7 @@ export type CheckId =
   | 'forwarder-code'
   | 'plan-bound'
   | 'signers-derived'
-  | 'no-sponsor'
+  | 'nothing-attached'
   | 'reserve'
   | 'trustlines'
   | 'allowance-live'
@@ -31,8 +31,11 @@ export interface Check {
 
 export interface AuditReport {
   address: string;
-  /** `sound`: every check passed. `broken`: do not send money here. */
-  verdict: 'sound' | 'warning' | 'broken' | 'not-mortmain';
+  /**
+   * `sound`: every check passed. `warning`: they hold, with something to know.
+   * `unverified`: a check could not be made. `broken`: do not send money here.
+   */
+  verdict: 'sound' | 'warning' | 'unverified' | 'broken' | 'not-mortmain';
   summary: string;
   checks: Check[];
   ledger: number;
@@ -66,8 +69,7 @@ export interface ChainFacts {
   /** Allowance of the forwarder per token contract id. */
   allowances: Record<string, { amount: bigint; until: number }>;
   trustlines?: Trustline[];
-  /** The oldest transaction the network still has for this address. */
-  firstTx?: { hash: string; ledger: number; envelope: string };
+  history?: History;
 }
 
 const LEDGERS_PER_DAY = 17_280;
@@ -79,42 +81,6 @@ const days = (ledgers: number) => {
   return n < 1 ? `${ledgers} ledgers` : `${n} day${n === 1 ? '' : 's'}`;
 };
 const xlm = (stroops: bigint) => `${Number(stroops) / 1e7} XLM`;
-
-/** Compares the address's first transaction with the birth its plan calls for. */
-function bornClean(facts: ChainFacts, plan: Plan, chain: Chain, net: Network): Pick<Check, 'status' | 'detail'> {
-  const { firstTx, address } = facts;
-  if (!firstTx) return { status: 'unknown', detail: 'The history server did not return a first transaction.' };
-
-  const parsed = TransactionBuilder.fromXDR(firstTx.envelope, net.passphrase);
-  const tx = parsed instanceof Transaction ? parsed : parsed.innerTransaction;
-  const creates = tx.operations.some((op) => op.type === 'createAccount' && op.destination === address);
-  if (!creates) {
-    return {
-      status: 'unknown',
-      detail: 'The history server no longer has the creation of this address, so its past cannot be checked.',
-    };
-  }
-
-  const native = Asset.native().contractId(net.passphrase);
-  const assets = plan.tokens.map((token) => {
-    if (token === native) return Asset.native();
-    const line = facts.trustlines?.find((t) => t.token === token);
-    return line && new Asset(line.code, line.issuer);
-  });
-  const hex = (ops: readonly xdr.Operation[]) => ops.map((op) => op.toXdr('hex')).join();
-  const actual = (tx.toEnvelope() as xdr.TransactionEnvelopeTx).v1.tx.operations;
-  const born =
-    assets.every((a) => a !== undefined) &&
-    hex(actual) === hex(birthOperations(address, assets as Asset[], plan, chain));
-  return born
-    ? { status: 'pass', detail: `Created and closed in one transaction, ${firstTx.hash}. It has no earlier history.` }
-    : {
-        status: 'fail',
-        detail:
-          `The address was first created by ${firstTx.hash}, which is not its birth. ` +
-          'Whoever held the key then may have left permissions behind.',
-      };
-}
 
 /** Reaches a verdict from facts alone. Makes no network calls. */
 export function judge(net: Network, facts: ChainFacts): AuditReport {
@@ -173,25 +139,34 @@ export function judge(net: Network, facts: ChainFacts): AuditReport {
       'Only the renewal chain can act',
       same ? 'pass' : 'fail',
       same
-        ? `All ${actual.length} signers were recomputed from the plan and match.`
+        ? 'Every signer on the account was recomputed from the plan and matches.'
         : strangers.length
           ? `Signers that are not part of the chain: ${strangers.join(', ')}.`
           : 'The signers are not the ones the plan leads to.',
     );
   }
 
+  const native = Asset.native().contractId(net.passphrase);
+  const classic = plan.tokens.filter((t) => t !== native);
+
+  const entries = account.signers.length + classic.length;
+  const attached = [
+    account.sponsored > 0 && `${account.sponsored} of its reserves are paid by a sponsor, who could withdraw them and stop the chain`,
+    account.sponsoring > 0 && `it pays ${account.sponsoring} reserves for somebody else`,
+    account.sellingLiabilities > 0n && 'some of its XLM is promised to open offers',
+    account.subentries !== entries && `it has ${account.subentries} entries where ${entries} belong`,
+  ].filter((x) => x !== false);
   check(
-    'no-sponsor',
-    'Nobody else holds its reserve',
-    account.sponsored === 0 ? 'pass' : 'fail',
-    account.sponsored === 0
-      ? 'The address pays its own reserve.'
-      : `${account.sponsored} reserves are sponsored. The sponsor could withdraw them and stop the chain.`,
+    'nothing-attached',
+    'Nothing else is attached to it',
+    attached.length ? 'fail' : 'pass',
+    attached.length
+      ? `On this address, ${attached.join(', and ')}.`
+      : 'No sponsor, no offers, no data: only its trustlines and its renewal chain.',
   );
 
-  const lines = facts.trustlines;
-  const slots = 2 + (lines?.length ?? 0) + 2 + (plan.exit ? 1 : 0);
-  const needed = BigInt(slots) * BASE_RESERVE;
+  // Between renewals the account holds two chain signers, plus the exit if there is one.
+  const needed = BigInt(2 + classic.length + 2 + (plan.exit ? 1 : 0)) * BASE_RESERVE;
   const funded = account.xlm >= plan.floor && plan.floor >= needed;
   check(
     'reserve',
@@ -202,13 +177,12 @@ export function judge(net: Network, facts: ChainFacts): AuditReport {
       : `Holds ${xlm(account.xlm)}, keeps ${xlm(plan.floor)}, needs ${xlm(needed)}.`,
   );
 
-  const native = Asset.native().contractId(net.passphrase);
+  const lines = facts.trustlines;
   if (!lines) {
     check('trustlines', 'It can receive its tokens', 'unknown', 'The history server did not answer.');
   } else {
-    const wanted = plan.tokens.filter((t) => t !== native);
-    const missing = wanted.filter((t) => !lines.some((l) => l.token === t && l.authorized));
-    const extra = lines.filter((l) => !wanted.includes(l.token)).map((l) => l.code);
+    const missing = classic.filter((t) => !lines.some((l) => l.token === t && l.authorized));
+    const extra = lines.filter((l) => !classic.includes(l.token)).map((l) => l.code);
     const clawback = lines.filter((l) => l.clawback).map((l) => l.code);
     const names = [...(plan.tokens.includes(native) ? ['XLM'] : []), ...lines.map((l) => l.code)].join(', ');
     if (missing.length || extra.length) {
@@ -229,13 +203,16 @@ export function judge(net: Network, facts: ChainFacts): AuditReport {
     return a && a.amount > 0n && a.until >= ledger ? a.until : 0;
   });
   const armedUntil = Math.min(...untils);
+  const renewable = chain?.links.some((l) => BigInt(l.armTx.sequence) > account.sequence) ?? false;
   check(
     'allowance-live',
     'Deliveries work right now',
-    armedUntil > 0 ? 'pass' : 'warn',
+    armedUntil > 0 ? 'pass' : renewable ? 'warn' : 'fail',
     armedUntil > 0
       ? `Good for another ${days(armedUntil - ledger)} without a renewal.`
-      : 'The last renewal has run out. Money that arrives is safe and waits until anyone renews the address.',
+      : renewable
+        ? 'The last renewal has run out. Money that arrives is safe and waits until anyone renews the address.'
+        : 'The last renewal has run out and none are left, so nothing can be delivered from here again.',
   );
 
   const liveUntil = Math.min(bound.liveUntil, facts.forwarderLiveUntil ?? 0);
@@ -250,7 +227,12 @@ export function judge(net: Network, facts: ChainFacts): AuditReport {
   );
 
   if (chain) {
-    const { status, detail } = bornClean(facts, plan, chain, net);
+    const assets = plan.tokens.map((token) => {
+      if (token === native) return Asset.native();
+      const line = facts.trustlines?.find((t) => t.token === token);
+      return line && new Asset(line.code, line.issuer);
+    });
+    const { status, detail } = bornClean({ history: facts.history, ledger, address, assets, chain });
     check('born-clean', 'Its key was never usable', status, detail);
   }
 
@@ -264,9 +246,10 @@ export function judge(net: Network, facts: ChainFacts): AuditReport {
   );
 
   const has = (s: Status) => checks.some((c) => c.status === s);
-  const verdict = has('fail') ? 'broken' : has('warn') || has('unknown') ? 'warning' : 'sound';
+  const verdict = has('fail') ? 'broken' : has('unknown') ? 'unverified' : has('warn') ? 'warning' : 'sound';
   const summary = {
     broken: 'Do not send money here. At least one guarantee does not hold.',
+    unverified: 'Not everything could be checked. Do not rely on this address until it can be.',
     warning: 'The core guarantees hold, with the notes below.',
     sound: 'Every check passed.',
   }[verdict];
@@ -293,17 +276,43 @@ interface HorizonAccount {
 }
 
 interface HorizonPage {
-  _embedded: { records: { hash: string; ledger: number; envelope_xdr: string }[] };
+  _embedded: { records: { hash: string; ledger: number; envelope_xdr: string; paging_token: string }[] };
 }
 
+const PAGE = 200;
+const MAX_PAGES = 10;
+
 /** Reads from the history server; `undefined` when it cannot answer, so checks report `unknown`. */
-async function history<T>(net: Network, path: string): Promise<T | undefined> {
+async function horizon<T>(net: Network, path: string): Promise<T | undefined> {
   try {
     const response = await fetch(`${net.horizonUrl}${path}`);
     return response.ok ? ((await response.json()) as T) : undefined;
   } catch {
     return undefined;
   }
+}
+
+/** Reads the past of an address up to its creation, or up to `MAX_PAGES` pages. */
+async function readHistory(net: Network, address: string): Promise<History | undefined> {
+  const root = await horizon<{ history_elder_ledger: number }>(net, '/');
+  if (!root) return undefined;
+  const past: History = { transactions: [], complete: false, elderLedger: root.history_elder_ledger };
+  let cursor = '';
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const path = `/accounts/${address}/transactions?order=asc&limit=${PAGE}&cursor=${cursor}`;
+    const records = (await horizon<HorizonPage>(net, path))?._embedded.records;
+    if (!records) return undefined;
+    for (const { hash, ledger, envelope_xdr: envelope } of records) {
+      past.transactions.push({ hash, ledger, envelope });
+      const { operations } = TransactionBuilder.fromXDR(envelope, net.passphrase);
+      if (operations.some((op) => op.type === 'createAccount' && op.destination === address)) {
+        return { ...past, complete: true };
+      }
+    }
+    if (records.length < PAGE) return { ...past, complete: true };
+    cursor = records[records.length - 1]!.paging_token;
+  }
+  return past;
 }
 
 export async function readFacts(client: Client, address: string): Promise<ChainFacts> {
@@ -319,11 +328,11 @@ export async function readFacts(client: Client, address: string): Promise<ChainF
   facts.plan = plan;
 
   const tokens = plan.plan.tokens.filter((t) => StrKey.isValidContract(t));
-  const [shared, allowances, details, first] = await Promise.all([
+  const [shared, allowances, details, past] = await Promise.all([
     rpc.getLedgerEntries(instanceKey(net.forwarder), codeKey(net.wasmHash)),
     rpc.getLedgerEntries(...tokens.map((t) => allowanceKey(t, address, net.forwarder))),
-    history<HorizonAccount>(net, `/accounts/${address}`),
-    history<HorizonPage>(net, `/accounts/${address}/transactions?order=asc&limit=1`),
+    horizon<HorizonAccount>(net, `/accounts/${address}`),
+    readHistory(net, address),
   ]);
 
   if (shared.entries.length === 2) {
@@ -356,8 +365,7 @@ export async function readFacts(client: Client, address: string): Promise<ChainF
         clawback: b.is_clawback_enabled === true,
       }));
   }
-  const [oldest] = first?._embedded.records ?? [];
-  if (oldest) facts.firstTx = { hash: oldest.hash, ledger: oldest.ledger, envelope: oldest.envelope_xdr };
+  if (past) facts.history = past;
   return facts;
 }
 

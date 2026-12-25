@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Account, Asset, Operation, TransactionBuilder } from '@stellar/stellar-sdk';
+import { Account, Asset, Claimant, MuxedAccount, Operation, TransactionBuilder, type xdr } from '@stellar/stellar-sdk';
 import { judge, type ChainFacts, type CheckId } from '../src/audit.js';
 import { buildBirth, newPlan } from '../src/birth.js';
 import { deriveChain } from '../src/derive.js';
@@ -27,15 +27,21 @@ function healthy(exit?: Plan['exit']): ChainFacts {
       masterWeight: 0,
       thresholds: [1, 1, 1],
       signers: expectedSigners(chain, sequence).map((key) => ({ type: 'preauth', key, weight: 1 })),
-      subentries: 2,
+      subentries: 2 + (exit ? 1 : 0),
       sponsored: 0,
+      sponsoring: 0,
+      sellingLiabilities: 0n,
     },
     plan: { plan, liveUntil: 3_000_000 },
     forwarderCode: WASM,
     forwarderLiveUntil: 3_000_000,
     allowances: { [USDC_ID]: { amount: 1n, until }, [XLM_ID]: { amount: 1n, until } },
-    trustlines: [{ token: USDC_ID, code: 'USDC', issuer: USDC.issuer, authorized: true, clawback: false }],
-    firstTx: { hash: 'birth', ledger: 1_001, envelope: birth.toEnvelope().toXdr('base64') },
+    trustlines: [{ token: USDC_ID, code: 'USDC', issuer: USDC.issuer!, authorized: true, clawback: false }],
+    history: {
+      transactions: [{ hash: 'birth', ledger: 1_001, envelope: birth.toEnvelope().toXdr('base64') }],
+      complete: true,
+      elderLedger: 128,
+    },
   };
 }
 
@@ -73,7 +79,10 @@ describe('a broken guarantee is always named', () => {
     ['one ledger more between renewals', 'signers-derived', (f) => { f.plan!.plan.every += 1; }],
     ['other code in the forwarder', 'forwarder-code', (f) => { f.forwarderCode = 'cd'.repeat(32); }],
     ['no code in the forwarder', 'forwarder-code', (f) => { delete f.forwarderCode; }],
-    ['a sponsored reserve', 'no-sponsor', (f) => { f.account!.sponsored = 1; }],
+    ['a sponsored reserve', 'nothing-attached', (f) => { f.account!.sponsored = 1; }],
+    ['a reserve paid for somebody else', 'nothing-attached', (f) => { f.account!.sponsoring = 1; }],
+    ['an open offer', 'nothing-attached', (f) => { f.account!.subentries += 1; }],
+    ['XLM promised to an offer', 'nothing-attached', (f) => { f.account!.sellingLiabilities = 1n; }],
     ['less XLM than the reserve', 'reserve', (f) => { f.account!.xlm -= 1n; }],
     ['a plan that keeps no reserve', 'reserve', (f) => { f.plan!.plan.floor = 0n; }],
     ['a frozen trustline', 'trustlines', (f) => { f.trustlines![0]!.authorized = false; }],
@@ -88,32 +97,63 @@ describe('a broken guarantee is always named', () => {
 });
 
 describe('history', () => {
-  it('fails an address that existed before its birth', () => {
-    const { verdict, failed } = after((f) => {
-      f.firstTx!.envelope = envelopeOf(Operation.createAccount({ destination: ADDRESS, startingBalance: '5' }));
-    });
-    expect(failed).toEqual(['born-clean']);
-    expect(verdict).toBe('broken');
+  const past = (_: ChainFacts, ...envelopes: string[]) =>
+    envelopes.map((envelope, i) => ({ hash: `earlier-${i}`, ledger: 200 + i, envelope }));
+  const verdictOf = (change: (f: ChainFacts) => void) => {
+    const { verdict, report } = after(change);
+    return [verdict, report.checks.find((c) => c.id === 'born-clean')!.status];
+  };
+  const muxed = new MuxedAccount(new Account(ADDRESS, '0'), '7').accountId();
+  const claimable = Operation.createClaimableBalance({
+    asset: Asset.native(),
+    amount: '1',
+    claimants: [new Claimant(ADDRESS)],
+  });
+
+  it('fails an address that was created before its birth', () => {
+    expect(verdictOf((f) => {
+      const create = envelopeOf(Operation.createAccount({ destination: ADDRESS, startingBalance: '5' }));
+      f.history!.transactions.unshift(...past(f, create));
+    })).toEqual(['broken', 'fail']);
+  });
+
+  it('is not distracted by harmless transactions placed in front', () => {
+    const create = envelopeOf(Operation.createAccount({ destination: ADDRESS, startingBalance: '5' }));
+    expect(verdictOf((f) => { f.history!.transactions.unshift(...past(f, envelopeOf(claimable), create)); })).toEqual(['broken', 'fail']);
+    expect(verdictOf((f) => { f.history!.transactions.unshift(...past(f, envelopeOf(claimable))); })).toEqual(['sound', 'pass']);
+  });
+
+  it('fails an address that acted before its birth, also under a muxed name', () => {
+    for (const source of [ADDRESS, muxed]) {
+      expect(verdictOf((f) => {
+        const merge = envelopeOf(Operation.accountMerge({ source, destination: RECOVERY }));
+        f.history!.transactions.unshift(...past(f, merge));
+      })).toEqual(['broken', 'fail']);
+    }
   });
 
   it('fails a birth with one operation too many', () => {
-    const { failed } = after((f) => {
-      const tx = TransactionBuilder.fromXDR(f.firstTx!.envelope, net.passphrase);
-      const ops = (tx.toEnvelope() as never as { v1: { tx: { operations: never[] } } }).v1.tx.operations;
-      f.firstTx!.envelope = envelopeOf(...ops, Operation.setOptions({ source: ADDRESS, homeDomain: 'example.com' }));
-    });
-    expect(failed).toEqual(['born-clean']);
+    expect(verdictOf((f) => {
+      const [birth] = f.history!.transactions;
+      const tx = TransactionBuilder.fromXDR(birth!.envelope, net.passphrase);
+      const ops = (tx.toEnvelope() as xdr.TransactionEnvelopeTx).v1.tx.operations;
+      birth!.envelope = envelopeOf(...ops, Operation.setOptions({ source: ADDRESS, homeDomain: 'example.com' }));
+    })).toEqual(['broken', 'fail']);
   });
 
-  it('says so when it cannot tell', () => {
-    for (const change of [
-      (f: ChainFacts) => { delete f.firstTx; },
-      (f: ChainFacts) => { f.firstTx!.envelope = envelopeOf(Operation.bumpSequence({ bumpTo: '9' })); },
-    ]) {
-      const { verdict, unknown } = after(change);
-      expect(unknown).toEqual(['born-clean']);
-      expect(verdict).toBe('warning');
-    }
+  it('never passes what it could not read', () => {
+    expect(verdictOf((f) => { delete f.history; })).toEqual(['unverified', 'unknown']);
+    expect(verdictOf((f) => { f.history = { transactions: [], complete: false, elderLedger: 128 }; })).toEqual(['unverified', 'unknown']);
+    expect(verdictOf((f) => { f.history = { transactions: [], complete: true, elderLedger: 10_000 }; })).toEqual(['unverified', 'unknown']);
+  });
+
+  it('accepts an address older than the server once no permission can be left', () => {
+    const old = (f: ChainFacts) => { f.history = { transactions: [], complete: true, elderLedger: f.ledger - 3_110_401 }; };
+    expect(verdictOf(old)).toEqual(['sound', 'pass']);
+    expect(verdictOf((f) => {
+      old(f);
+      f.history!.transactions = past(f, envelopeOf(Operation.setOptions({ source: ADDRESS, masterWeight: 0 })));
+    })).toEqual(['broken', 'fail']);
   });
 });
 
@@ -123,6 +163,18 @@ describe('things to know that are not failures', () => {
     expect(warned).toEqual(['recovery-exit']);
     expect(verdict).toBe('warning');
     expect(report.checks.find((c) => c.id === 'recovery-exit')!.detail).toContain(RECOVERY);
+  });
+
+  it('fails an address whose chain is used up', () => {
+    const { verdict, failed } = after((f) => {
+      const { plan } = f.plan!;
+      f.account!.sequence = plan.base + BigInt(2 * plan.links);
+      f.account!.signers = [];
+      f.account!.subentries = 1;
+      f.allowances = {};
+    });
+    expect(failed).toContain('allowance-live');
+    expect(verdict).toBe('broken');
   });
 
   it('shows an allowance that ran out, storage near its end, and clawback', () => {
