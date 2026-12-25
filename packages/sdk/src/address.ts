@@ -90,7 +90,9 @@ export async function renew(client: Client, chain: Chain, payer: Keypair): Promi
     if (!awake.ok) throw new Error(`An archived contract could not be restored: ${awake.code}.`);
   }
   for (const step of steps) {
-    const receipt = await client.sponsor(step.tx, payer);
+    // A renewal that fails on the network is used up, so one that cannot work today waits.
+    const code = step.kind === 'arm' ? await client.rehearse(step.tx) : undefined;
+    const receipt = code ? { ok: false, hash: '', code } : await client.sponsor(step.tx, payer);
     done.push({ step, receipt });
     if (!receipt.ok) break;
   }

@@ -85,6 +85,14 @@ export function addressTx(o: {
   return o.opensAt > 0 ? tx.setLedgerbounds(o.opensAt, 0) : tx;
 }
 
+/**
+ * The three ends an allowance may get, longest first: all of `life`, three quarters
+ * of it, or half. The forwarder takes the longest one the network allows that day.
+ */
+export function lifetimes(until: number, life: number): number[] {
+  return [0, 1, 2].map((quarters) => Math.max(0, until - Math.floor(life / 4) * quarters));
+}
+
 /** The `arm` call, its authorisation and its limits, built from public data alone. */
 export function buildArmTx(
   input: DeriveInput,
@@ -92,8 +100,8 @@ export function buildArmTx(
 ): Transaction {
   const { address, forwarder, passphrase, plan } = input;
   const from = new Address(address).toScVal();
-  const until = nativeToScVal(o.until, { type: 'u32' });
-  const args = [from, planToScVal(plan), until];
+  const u32 = (n: number) => nativeToScVal(n, { type: 'u32' });
+  const args = [from, planToScVal(plan), u32(o.until)];
   const call = (contract: string, functionName: string, callArgs: xdr.ScVal[]) =>
     xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
       new xdr.InvokeContractArgs({
@@ -102,17 +110,19 @@ export function buildArmTx(
         args: callArgs,
       }),
     );
-  const approve = [from, new Address(forwarder).toScVal(), nativeToScVal(I128_MAX, { type: 'i128' }), until];
+  const approve = [from, new Address(forwarder).toScVal(), nativeToScVal(I128_MAX, { type: 'i128' })];
   const auth = new xdr.SorobanAuthorizationEntry({
     credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(),
     rootInvocation: new xdr.SorobanAuthorizedInvocation({
       function: call(forwarder, 'arm', args),
-      subInvocations: plan.tokens.map(
-        (token) =>
-          new xdr.SorobanAuthorizedInvocation({
-            function: call(token, 'approve', approve),
-            subInvocations: [],
-          }),
+      subInvocations: lifetimes(o.until, plan.life).flatMap((until) =>
+        plan.tokens.map(
+          (token) =>
+            new xdr.SorobanAuthorizedInvocation({
+              function: call(token, 'approve', [...approve, u32(until)]),
+              subInvocations: [],
+            }),
+        ),
       ),
     }),
   });

@@ -46,7 +46,10 @@ Input: network passphrase, forwarder id, sha256 of the forwarder's wasm, address
 For link `k` from 0 to `links - 1`:
 
 - `opensAt(k) = start + k * every`
-- `until(k) = opensAt(k) + life`. The forwarder shortens it if the network's limit for storage lifetimes has become lower than that.
+- `until(k) = opensAt(k) + life`
+- `ends(k) = [until(k), until(k) - q, until(k) - 2q]` with `q = floor(life / 4)`, never below 0
+
+An allowance lives until the first of `ends(k)` that the network accepts on that day, or the last one if it accepts none. How long an entry may live is a network setting; if it is ever lowered, renewals fixed long ago keep working. Since `life > 2 * every`, even the shortest of the three reaches the next renewal.
 
 Every transaction below has the address as its source, no memo, time bounds (0, 0), ledger bounds (`opensAt`, 0) and `minSeqNum` 0. Setting `minSeqNum` is what lets a link run after earlier ones were missed.
 
@@ -54,7 +57,7 @@ Every transaction below has the address as its source, no memo, time bounds (0, 
 
 One operation, `InvokeHostFunction`: `forwarder.arm(address, plan, until(k))`.
 
-- Authorisation: one entry with source-account credentials. Root call `arm` with the same arguments; one sub-call per token, in plan order: `token.approve(address, forwarder, 2^127 - 1, until(k))`.
+- Authorisation: one entry with source-account credentials. Root call `arm` with the same arguments; for each of the three `ends(k)`, one sub-call per token, in plan order: `token.approve(address, forwarder, 2^127 - 1, end)`. A renewal uses one of the three groups; an authorisation covers exact arguments, so the other two have to be signed as well.
 - Read-only footprint: instance of the forwarder, its wasm code, instance of each token.
 - Read-write footprint: the forwarder's persistent entry `[Symbol("Plan"), address]`; per token the temporary entry `[Symbol("Allowance"), {from: address, spender: forwarder}]`.
 - Both lists are sorted by the XDR bytes of the keys.

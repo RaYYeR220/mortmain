@@ -41,8 +41,9 @@ Plans are written by strangers. The SDK only runs plans whose tokens are built-i
 ## What can go wrong without an attacker
 
 - **Protocol changes.** Renewals are fixed up to 100 years ahead. A protocol upgrade that raises a renewal's cost above its fixed limits, or changes what it touches, would end the chain. Limits are 1.9 to 4 times today's use, and the fee is 23 to 100 times today's (measured by `scripts/check-footprint.ts`). That is a margin, not a guarantee. The optional recovery key exists for this case.
+- **Settings that may change.** Every renewal is signed for three lifetimes and takes the longest one the network allows on that day, so a lower limit on storage lifetimes does not stop it, down to half of today's plan (87 days). If the network asks accounts for a larger reserve, a delivery can leave more XLM behind than the plan says, never less.
 - **Nobody presses the button.** One missed renewal has no effect. After two in a row deliveries stop, and money that arrives waits on the address until anyone runs the missed links.
-- **A renewal run while the contract is archived** fails and is used up. The next link works 80 days later. The SDK restores storage before it renews.
+- **A renewal run while the contract is archived** fails and is used up. The next link works 80 days later. The SDK restores storage first, then rehearses the renewal, and submits nothing that would fail.
 - **Ledger speed.** The schedule counts ledgers. If ledgers get faster, 100 years become fewer.
 - **Payments the address cannot take.** Tokens without a trustline are rejected by the network and stay with the sender. Claimable balances sent to the address cannot be claimed by anyone.
 - **The reserve** (4 XLM with one token) stays on the address for good.

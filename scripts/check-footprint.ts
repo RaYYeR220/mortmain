@@ -76,10 +76,14 @@ for (const count of [1, 2, 5]) {
   const theirs = sim.transactionData.build().resources;
   const derived = armFootprint({ ...input, tokens: plan.tokens });
   const limits = armResources(count);
+  // Ours also signs two shorter lifetimes, which the network has no use for today.
+  const [root, recorded] = [mine!.auth![0]!.rootInvocation, sim.result!.auth[0]!.rootInvocation];
+  const calls = (o: typeof root) => o.subInvocations.map((s) => s.toXdr('hex')).join();
   const checks = {
     readOnly: keys(derived.readOnly) === keys([...theirs.footprint.readOnly]),
     readWrite: keys(derived.readWrite) === keys([...theirs.footprint.readWrite].filter((k) => k.type !== 'account')),
-    calls: sim.result!.auth[0]!.rootInvocation.toXdr('hex') === mine!.auth![0]!.rootInvocation.toXdr('hex'),
+    calls: recorded.function.toXdr('hex') === root.function.toXdr('hex') && calls(root).startsWith(calls(recorded)),
+    lifetimes: root.subInvocations.length === 3 * recorded.subInvocations.length,
     instructions: theirs.instructions * 2 <= limits.instructions,
     writeBytes: theirs.writeBytes * 1.5 <= limits.writeBytes,
     fee: Number(sim.minResourceFee) * 10 <= ARM_RESOURCE_FEE,

@@ -23,8 +23,7 @@ pub struct Forwarder;
 #[contractimpl]
 impl Forwarder {
     /// Renews the forwarder's allowance over every token in `plan` until ledger
-    /// `until`, or as far as the network allows. That limit is a setting, and a
-    /// renewal fixed years ago must not fail because it was lowered.
+    /// `until`, or for a shorter time if the network no longer allows that long.
     ///
     /// The first call binds `from` to `plan` for good; later calls must bring
     /// the same plan. Needs the authorisation of `from`.
@@ -47,7 +46,7 @@ impl Forwarder {
             }
         }
 
-        let until = until.min(e.ledger().max_live_until_ledger());
+        let until = longest(until, plan.life, e.ledger().max_live_until_ledger());
         for token in plan.tokens.iter() {
             TokenClient::new(&e, &token).approve(&from, &me, &i128::MAX, &until);
         }
@@ -104,6 +103,21 @@ impl Forwarder {
     pub fn plan(e: Env, from: Address) -> Option<Plan> {
         e.storage().persistent().get(&DataKey::Plan(from))
     }
+}
+
+/// The longest lifetime the network accepts, out of the three that every renewal
+/// carries an authorisation for: all of `life`, three quarters of it, or half.
+///
+/// How long an allowance may live is a network setting, and a renewal fixed years
+/// ago must not fail because it was lowered. The choice has to come from a fixed
+/// list, because an authorisation covers exact arguments and nothing else. Half of
+/// `life` still reaches the next renewal.
+fn longest(until: u32, life: u32, limit: u32) -> u32 {
+    let shorter = |quarters: u32| until.saturating_sub(life / 4 * quarters);
+    (0..2)
+        .map(shorter)
+        .find(|u| *u <= limit)
+        .unwrap_or(shorter(2))
 }
 
 /// Refuses plans that could never deliver.

@@ -1,9 +1,14 @@
+extern crate std;
+
 use super::*;
 use soroban_sdk::{
     contract, contractimpl, contracttype,
-    testutils::{storage::Persistent as _, Address as _, EnvTestConfig, Events as _, Ledger as _},
+    testutils::{
+        storage::Persistent as _, Address as _, EnvTestConfig, Events as _, Ledger as _, MockAuth,
+        MockAuthInvoke,
+    },
     token::{StellarAssetClient, TokenClient},
-    vec, Address, Env, Event as _, Vec,
+    vec, Address, Env, Event as _, IntoVal as _, Vec,
 };
 
 pub const XLM: i128 = 10_000_000;
@@ -368,22 +373,81 @@ fn bad_plan_without_links() {
     });
 }
 
-#[test]
-fn a_renewal_survives_a_lower_network_limit() {
-    let w = world();
-    let limit = w.env.ledger().max_live_until_ledger();
-    w.fwd.arm(&w.from, &w.plan(), &(limit + 1_000));
-    let armed = Armed {
-        from: w.from.clone(),
-        to: w.to.clone(),
-        until: limit,
+/// Arms with nothing but the authorisation a renewal carries: the call itself and
+/// one `approve` per lifetime and token. Returns the end of the allowance.
+fn arm_as_signed(w: &World, plan: &Plan, until: u32, lifetimes: &[u32]) -> Option<u32> {
+    let e = &w.env;
+    let me = &w.fwd.address;
+    let approve = |token, until: &u32| MockAuthInvoke {
+        contract: token,
+        fn_name: "approve",
+        args: (w.from.clone(), me.clone(), i128::MAX, *until).into_val(e),
+        sub_invokes: &[],
     };
-    assert_eq!(
-        w.env.events().all().filter_by_contract(&w.fwd.address),
-        [armed.to_xdr(&w.env, &w.fwd.address)]
-    );
-    w.pay_usd(XLM);
-    assert_eq!(w.fwd.sweep(&w.from, &w.usd, &0), XLM);
+    let approvals: std::vec::Vec<_> = lifetimes
+        .iter()
+        .flat_map(|until| [approve(&w.usd, until), approve(&w.xlm, until)])
+        .collect();
+    let auth = MockAuth {
+        address: &w.from,
+        invoke: &MockAuthInvoke {
+            contract: me,
+            fn_name: "arm",
+            args: (w.from.clone(), plan.clone(), until).into_val(e),
+            sub_invokes: &approvals,
+        },
+    };
+    let done = w.fwd.mock_auths(&[auth]).try_arm(&w.from, plan, &until);
+    let armed = e.events().all().filter_by_contract(me);
+    done.ok().map(|_| {
+        let says = |until: &&u32| {
+            let (from, to, until) = (w.from.clone(), w.to.clone(), **until);
+            armed == [Armed { from, to, until }.to_xdr(e, me)]
+        };
+        *lifetimes.iter().find(says).unwrap()
+    })
+}
+
+#[test]
+fn a_renewal_picks_the_longest_lifetime_the_network_allows() {
+    const LONG: u32 = 3_000_000;
+    let full = START + LONG;
+    let signed = [full, full - LONG / 4, full - LONG / 2];
+    // The network's limit, and what the renewal makes of it.
+    for (limit, expected) in [
+        (LONG, Some(signed[0])),
+        (LONG - 1, Some(signed[1])),
+        (LONG / 4 * 3, Some(signed[1])),
+        (LONG / 4 * 3 - 1, Some(signed[2])),
+        (LONG / 2, Some(signed[2])),
+        (LONG / 2 - 1, None),
+    ] {
+        let w = world();
+        w.env.ledger().set_max_entry_ttl(limit);
+        let plan = Plan {
+            life: LONG,
+            ..w.plan()
+        };
+        assert_eq!(arm_as_signed(&w, &plan, full, &signed), expected, "{limit}");
+        if expected.is_some() {
+            w.pay_usd(XLM);
+            assert_eq!(w.fwd.sweep(&w.from, &w.usd, &0), XLM);
+        }
+    }
+}
+
+#[test]
+fn a_shorter_lifetime_works_only_because_it_was_signed() {
+    const LONG: u32 = 3_000_000;
+    let w = world();
+    w.env.ledger().set_max_entry_ttl(LONG - 1);
+    let plan = Plan {
+        life: LONG,
+        ..w.plan()
+    };
+    let full = START + LONG;
+    assert_eq!(arm_as_signed(&w, &plan, full, &[full]), None);
+    assert_eq!(w.fwd.plan(&w.from), None);
 }
 
 #[test]

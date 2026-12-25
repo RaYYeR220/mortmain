@@ -178,6 +178,12 @@ export class Client {
     return this.submit(bump);
   }
 
+  /** Why a contract call would fail if it ran now, or undefined if it would work. Costs nothing. */
+  async rehearse(tx: Transaction): Promise<string | undefined> {
+    const sim = await this.rpc.simulateTransaction(tx);
+    return rpc.Api.isSimulationError(sim) ? simulationCode(sim.error) : undefined;
+  }
+
   /** Calls a contract from `payer`, after a dry run that catches refusals for free. */
   async invoke(payer: Keypair, contract: string, method: string, args: xdr.ScVal[]): Promise<Receipt> {
     const op = Operation.invokeContractFunction({ contract, function: method, args });

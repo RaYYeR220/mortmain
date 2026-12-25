@@ -8,4 +8,6 @@ trap 'rm -rf "$out"' EXIT
 stellar contract build --locked --optimize --package mortmain-forwarder \
   --meta source_repo=github:RaYYeR220/mortmain --out-dir "$out"
 cp "$out/mortmain_forwarder.wasm" artifacts/mortmain_forwarder.wasm
-(cd artifacts && sha256sum mortmain_forwarder.wasm | tee SHA256SUMS)
+# Written out by hand, because sha256sum marks binary files differently on Windows.
+hash="$(sha256sum artifacts/mortmain_forwarder.wasm | cut -c1-64)"
+printf '%s  mortmain_forwarder.wasm\n' "$hash" | tee artifacts/SHA256SUMS

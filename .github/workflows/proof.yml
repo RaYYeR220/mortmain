@@ -1,0 +1,27 @@
+# Runs the whole proof on testnet once a day and keeps the public demo address in service.
+name: Live proof
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run prove
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: proof
+          path: proof/last-run.json

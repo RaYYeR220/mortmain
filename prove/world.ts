@@ -18,7 +18,8 @@ export interface World {
   untilLedger: (ledger: number) => Promise<void>;
 }
 
-const PEOPLE = 18;
+/** One transaction holds 20 signatures: all of these and the bank's. */
+const PEOPLE = 19;
 const DOLLARS = 20;
 
 export async function makeWorld(client: Client, report: Report, ownToken: boolean): Promise<World> {

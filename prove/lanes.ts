@@ -1,6 +1,7 @@
 import { Account, Address, Asset, Keypair, Operation, TransactionBuilder, nativeToScVal, rpc, type xdr } from '@stellar/stellar-sdk';
 import {
   audit,
+  buildArmTx,
   checkCourier,
   checkDestination,
   deliver,
@@ -71,6 +72,25 @@ export async function receive(w: World): Promise<void> {
   for (const { receipt } of await sweepAll(client, chain, stranger)) lane.works('delivered after catching up', receipt);
   lane.same('wallet holds', '10', text(await client.balance(wallet, dollar)));
   lane.same('XLM reserve is untouched', text(floorFor(1)), text(await client.balance(address, Asset.native())));
+}
+
+/** Renewals written for longer than the network allows, as if its limit had been lowered since. */
+export async function lowered(w: World): Promise<void> {
+  const { client, dollar } = w;
+  const lane = w.report.lane('limit');
+  const [anyone, wallet] = [w.person(), w.newWallet()];
+  const life = 3_500_000;
+  const opened = await openAddress(client, { to: wallet, assets: [dollar], funder: anyone, schedule: { life, links: 2 } });
+  if (!lane.works('address opened with renewals 200 days long, 180 are allowed', lastReceipt(opened))) return;
+  const { address, chain } = opened;
+  const { plan } = chain.input;
+  const { allowances } = await readFacts(client, address);
+  lane.same('the first renewal took its next shorter lifetime', String(plan.start + life - life / 4), String(allowances[plan.tokens[0]!]?.until));
+  lane.works('somebody pays it', await client.send(anyone, [pay(address, dollar, '5')]));
+  for (const { receipt } of await sweepAll(client, chain, anyone)) lane.works('delivered', receipt);
+  lane.same('wallet holds', '5', text(await client.balance(wallet, dollar)));
+  const hopeless = buildArmTx(chain.input, { sequence: plan.base + 2n, opensAt: plan.start, until: plan.start + 3 * life });
+  lane.same('a renewal that cannot work is caught before it is spent', 'contract_error_9', await client.rehearse(hopeless));
 }
 
 /** Everything here has to be refused, on an address with the real 100-year schedule. */

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { Networks, type Operation, type Transaction, type xdr } from '@stellar/stellar-sdk';
-import { deriveChain, hashOf, type DeriveInput } from '../src/derive.js';
+import { deriveChain, hashOf, lifetimes, type DeriveInput } from '../src/derive.js';
 import { PlanError, type Plan } from '../src/plan.js';
 import { ADDRESS, FORWARDER, RECOVERY, USDC_ID, WASM, XLM_ID, samplePlan } from './fixtures.js';
 
@@ -81,6 +81,20 @@ describe('deriveChain', () => {
       expect(BigInt(link.armTx.sequence)).toBe(plan.base + BigInt(2 * k + 2));
       if (link.signerTx) expect(BigInt(link.signerTx.sequence)).toBe(plan.base + BigInt(2 * k + 1));
     });
+  });
+
+  it('authorises three lifetimes, and the shortest still reaches the next renewal', () => {
+    const plan = samplePlan({ links: 2 });
+    const [link] = deriveChain(input({ links: 2 })).links;
+    const [op] = link!.armTx.operations as Operation.InvokeHostFunction[];
+    const calls = op!.auth![0]!.rootInvocation.subInvocations.map(({ function: f }) => {
+      const { args } = (f as xdr.SorobanAuthorizedFunctionContractFn).contractFn;
+      return (args.at(-1) as xdr.ScValU32).u32;
+    });
+    const ends = lifetimes(link!.until, plan.life);
+    expect(ends).toEqual([link!.until, link!.until - 750_000, link!.until - 1_500_000]);
+    expect(calls).toEqual(ends.flatMap((end) => plan.tokens.map(() => end)));
+    expect(ends[2]).toBeGreaterThan(link!.opensAt + plan.every);
   });
 
   it('sets fees that only a sponsor can cover', () => {
