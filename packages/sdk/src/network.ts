@@ -11,14 +11,15 @@ export interface Network {
   wasmHash: string;
 }
 
-export const WASM_HASH = '';
+/** The build in `artifacts/`, reproducible with `scripts/build-wasm.sh`. */
+export const WASM_HASH = '9b27463195f9a7dc5cf8d48f92744241812e984d3b6e44b5bed67cbb9d62eec6';
 
 export const TESTNET: Network = {
   name: 'testnet',
   passphrase: Networks.TESTNET,
   rpcUrl: 'https://soroban-testnet.stellar.org',
   horizonUrl: 'https://horizon-testnet.stellar.org',
-  forwarder: '',
+  forwarder: 'CDQMHTRAE46LSQIJZEO7XRM7GBGZY2HMKYYHAQLY7GEPNCMMJBC3WZ54',
   wasmHash: WASM_HASH,
 };
 

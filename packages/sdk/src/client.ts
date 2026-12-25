@@ -84,6 +84,9 @@ export function simulationCode(error: string): string {
   return /Error\((\w+), (\w+)\)/.exec(error)?.slice(1).join('_').toLowerCase() ?? 'simulation_failed';
 }
 
+/** Ledgers in 30 days. */
+const MONTH = 518_400;
+
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export class Client {
@@ -221,24 +224,29 @@ export class Client {
   /**
    * Keeps the forwarder and the plan of `address` in live storage for another
    * 173 days, restoring them first if they were archived. Anyone may do this.
+   * Pays only for what has lost more than a month, so repeating it costs nothing.
    */
   async extendStorage(address: string, payer: Keypair): Promise<Receipt> {
     const { forwarder, wasmHash } = this.net;
-    const keys = [instanceKey(forwarder), codeKey(wasmHash), planKey(forwarder, address)];
-    const { entries, latestLedger } = await this.rpc.getLedgerEntries(...keys);
-    const archived = entries.some((e) => (e.liveUntilLedgerSeq ?? Infinity) < latestLedger);
-    if (archived) {
+    const all = [instanceKey(forwarder), codeKey(wasmHash), planKey(forwarder, address)];
+    const { entries, latestLedger } = await this.rpc.getLedgerEntries(...all);
+    const left = (e: rpc.Api.LedgerEntryResult) => (e.liveUntilLedgerSeq ?? Infinity) - latestLedger;
+
+    const archived = entries.filter((e) => left(e) < 0).map((e) => e.key);
+    if (archived.length > 0) {
       const restored = await this.prepareAndSubmit(
         payer,
         Operation.restoreFootprint({}),
-        new SorobanDataBuilder().setReadWrite(keys).build(),
+        new SorobanDataBuilder().setReadWrite(archived).build(),
       );
       if (!restored.ok) return restored;
     }
+    const aging = entries.filter((e) => left(e) < LIFE - MONTH).map((e) => e.key);
+    if (aging.length === 0) return { ok: true, hash: '' };
     return this.prepareAndSubmit(
       payer,
       Operation.extendFootprintTtl({ extendTo: LIFE }),
-      new SorobanDataBuilder().setReadOnly(keys).build(),
+      new SorobanDataBuilder().setReadOnly(aging).build(),
     );
   }
 }
