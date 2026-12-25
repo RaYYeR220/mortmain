@@ -1,7 +1,7 @@
 use super::*;
 use soroban_sdk::{
     contract, contractimpl, contracttype,
-    testutils::{Address as _, EnvTestConfig, Events as _, Ledger as _},
+    testutils::{storage::Persistent as _, Address as _, EnvTestConfig, Events as _, Ledger as _},
     token::{StellarAssetClient, TokenClient},
     vec, Address, Env, Event as _, Vec,
 };
@@ -312,6 +312,46 @@ fn bad_plan_with_a_negative_floor() {
     let w = world();
     w.refuses(Plan {
         floor: -1,
+        ..w.plan()
+    });
+}
+
+#[test]
+fn delivery_keeps_the_record_alive() {
+    let w = world();
+    w.arm();
+    let left = |w: &World| {
+        w.env.as_contract(&w.fwd.address, || {
+            let key = DataKey::Plan(w.from.clone());
+            w.env.storage().persistent().get_ttl(&key)
+        })
+    };
+    assert!(left(&w) < KEEP);
+    w.pay_usd(XLM);
+    w.fwd.sweep(&w.from, &w.usd);
+    assert_eq!(left(&w), KEEP);
+}
+
+#[test]
+fn renewal_never_pays_rent() {
+    let w = world();
+    w.arm();
+    let key = DataKey::Plan(w.from.clone());
+    let left = || {
+        w.env.as_contract(&w.fwd.address, || {
+            w.env.storage().persistent().get_ttl(&key)
+        })
+    };
+    let before = left();
+    w.fwd.arm(&w.from, &w.plan(), &(START + LIFE));
+    assert_eq!(left(), before);
+}
+
+#[test]
+fn bad_plan_with_an_endless_chain() {
+    let w = world();
+    w.refuses(Plan {
+        links: MAX_LINKS + 1,
         ..w.plan()
     });
 }

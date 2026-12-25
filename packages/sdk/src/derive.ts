@@ -8,7 +8,7 @@ import {
   nativeToScVal,
   xdr,
 } from '@stellar/stellar-sdk';
-import { planToScVal, type Plan } from './plan.js';
+import { planToScVal, validatePlan, type Plan } from './plan.js';
 import { ARM_RESOURCE_FEE, armTransactionData } from './resources.js';
 
 const I128_MAX = (1n << 127n) - 1n;
@@ -116,13 +116,16 @@ export function buildArmTx(input: DeriveInput, o: { sequence: bigint; opensAt: n
 }
 
 /**
- * Rebuilds the whole renewal chain of an address.
+ * Rebuilds the whole renewal chain of an address. Throws a PlanError for a plan
+ * that could not work.
  *
  * Every transaction is authorised by its hash being a signer of the account, so
  * there are no signatures to store: anyone can recompute and submit them.
  */
 export function deriveChain(input: DeriveInput): Chain {
   const { address, passphrase, plan } = input;
+  // Plans read from the chain can be anyone's, so nothing is built before this.
+  validatePlan(plan, input.forwarder);
   const opensAt = (k: number) => plan.start + k * plan.every;
   const links: Link[] = Array.from({ length: plan.links }, (_, k) => ({
     index: k,

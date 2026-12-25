@@ -12,6 +12,11 @@ pub use types::*;
 
 use soroban_sdk::{contract, contractimpl, token::TokenClient, Address, Bytes, Env};
 
+/// Lifetime given to an address's record on every delivery: about 173 days.
+const KEEP: u32 = 3_000_000;
+/// The record is topped up only once a month's worth of it is gone.
+const TOP_UP_BELOW: u32 = KEEP - 518_400;
+
 #[contract]
 pub struct Forwarder;
 
@@ -25,7 +30,7 @@ impl Forwarder {
     ///
     /// Storage lifetimes are deliberately not extended here. Rent would make
     /// the cost of this call depend on ledger state, and its limits are fixed
-    /// years in advance. Anyone can extend them with a separate transaction.
+    /// years in advance. [`Forwarder::sweep`] extends them instead.
     pub fn arm(e: Env, from: Address, plan: Plan, until: u32) -> Result<(), Error> {
         from.require_auth();
 
@@ -55,7 +60,10 @@ impl Forwarder {
 
     /// Moves the whole balance of `token` from `from` to its wallet and returns
     /// the amount. Anyone may call it. XLM leaves the plan's `floor` behind.
+    ///
+    /// Each delivery also keeps the address's record from being archived.
     pub fn sweep(e: Env, from: Address, token: Address) -> Result<i128, Error> {
+        let me = e.current_contract_address();
         let plan = Self::plan(e.clone(), from.clone()).ok_or(Error::NotArmed)?;
         if !plan.tokens.contains(&token) {
             return Err(Error::TokenNotListed);
@@ -68,7 +76,15 @@ impl Forwarder {
             return Err(Error::NothingToSweep);
         }
 
-        client.transfer_from(&e.current_contract_address(), &from, &plan.to, &amount);
+        client.transfer_from(&me, &from, &plan.to, &amount);
+
+        let key = DataKey::Plan(from.clone());
+        e.storage()
+            .persistent()
+            .extend_ttl(&key, TOP_UP_BELOW, KEEP);
+        e.deployer()
+            .extend_ttl_for_contract_instance(me, TOP_UP_BELOW, KEEP);
+
         Swept {
             from,
             token,
@@ -95,7 +111,8 @@ fn check(plan: &Plan, from: &Address, me: &Address) -> Result<(), Error> {
         || plan.to == *from
         || plan.to == *me
         || plan.floor < 0
-        || plan.links == 0;
+        || plan.links == 0
+        || plan.links > MAX_LINKS;
     if bad {
         Err(Error::BadPlan)
     } else {

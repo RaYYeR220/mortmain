@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { Networks, type Operation, type Transaction, type xdr } from '@stellar/stellar-sdk';
 import { deriveChain, hashOf, type DeriveInput } from '../src/derive.js';
-import type { Plan } from '../src/plan.js';
+import { PlanError, type Plan } from '../src/plan.js';
 import { ADDRESS, FORWARDER, RECOVERY, USDC_ID, WASM, XLM_ID, samplePlan } from './fixtures.js';
 
 const input = (change: Partial<Plan> = {}): DeriveInput => ({
@@ -98,6 +98,11 @@ describe('deriveChain', () => {
       ed25519PublicKey: RECOVERY,
       weight: 1,
     });
+  });
+
+  it('refuses a hostile plan before doing any work', () => {
+    expect(() => deriveChain(input({ links: 4_000_000_000 }))).toThrow(PlanError);
+    expect(() => deriveChain(input({ to: ADDRESS }))).toThrow(PlanError);
   });
 
   it('matches the published vectors', () => {

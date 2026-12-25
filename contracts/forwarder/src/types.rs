@@ -4,6 +4,10 @@ use soroban_sdk::{contracterror, contractevent, contracttype, Address, BytesN, V
 /// resources that are fixed when the address is created.
 pub const MAX_TOKENS: u32 = 5;
 
+/// Longest chain an address can have. Everyone who checks an address recomputes
+/// its whole chain, so the length has to stay bounded.
+pub const MAX_LINKS: u32 = 1_000;
+
 /// A way out the owner may choose when the address is created.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
