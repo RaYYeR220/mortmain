@@ -9,6 +9,7 @@ import {
   StrKey,
   Transaction,
   TransactionBuilder,
+  nativeToScVal,
   rpc,
   scValToNative,
   xdr,
@@ -184,8 +185,8 @@ export class Client {
   }
 
   /** Delivers everything `address` holds of `token` to its wallet. Anyone may do this. */
-  async sweep(address: string, token: string, payer: Keypair): Promise<Receipt> {
-    const args = [new Address(address).toScVal(), new Address(token).toScVal()];
+  async sweep(address: string, token: string, payer: Keypair, leave = 0n): Promise<Receipt> {
+    const args = [new Address(address).toScVal(), new Address(token).toScVal(), nativeToScVal(leave, { type: 'i128' })];
     const op = Operation.invokeContractFunction({ contract: this.net.forwarder, function: 'sweep', args });
     // A delivery needs nobody's permission. Anything that asks for the payer's is a trap.
     return this.prepareAndSubmit(payer, op, { allowAuth: false });

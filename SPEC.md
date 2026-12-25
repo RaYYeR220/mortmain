@@ -46,7 +46,7 @@ Input: network passphrase, forwarder id, sha256 of the forwarder's wasm, address
 For link `k` from 0 to `links - 1`:
 
 - `opensAt(k) = start + k * every`
-- `until(k) = opensAt(k) + life`
+- `until(k) = opensAt(k) + life`. The forwarder shortens it if the network's limit for storage lifetimes has become lower than that.
 
 Every transaction below has the address as its source, no memo, time bounds (0, 0), ledger bounds (`opensAt`, 0) and `minSeqNum` 0. Setting `minSeqNum` is what lets a link run after earlier ones were missed.
 
@@ -106,7 +106,7 @@ A transaction may be submitted by anyone, inside a fee bump. At sequence `s` and
 
 Allowances of links in between are skipped.
 
-`forwarder.sweep(address, token)` moves the whole balance (for XLM: the balance minus `floor`) to `plan.to`. Anyone may call it. It also keeps the plan entry and the forwarder's instance in storage.
+`forwarder.sweep(address, token, leave)` moves the balance to `plan.to`, except for `leave`, normally 0. For XLM at least `floor` always stays. Anyone may call it. `leave` is there for the day the network asks accounts for a larger reserve than `floor`. It also keeps the plan entry and the forwarder's instance in storage.
 
 The code entry of the forwarder is shared by all addresses and has to be kept alive separately with `ExtendFootprintTTL`, by anyone. An archived entry makes a renewal fail and uses that link up, so restore first, then renew.
 

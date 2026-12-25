@@ -119,7 +119,7 @@ fn arm_then_sweep_delivers_everything_to_plan_to() {
     let w = world();
     w.arm();
     w.pay_usd(25 * XLM);
-    assert_eq!(w.fwd.sweep(&w.from, &w.usd), 25 * XLM);
+    assert_eq!(w.fwd.sweep(&w.from, &w.usd, &0), 25 * XLM);
     assert_eq!(w.balance(&w.usd, &w.to), 25 * XLM);
     assert_eq!(w.balance(&w.usd, &w.from), 0);
 }
@@ -139,7 +139,7 @@ fn arm_and_sweep_publish_events() {
         [armed.to_xdr(&w.env, &me)]
     );
     w.pay_usd(XLM);
-    w.fwd.sweep(&w.from, &w.usd);
+    w.fwd.sweep(&w.from, &w.usd, &0);
     let swept = Swept {
         from: w.from.clone(),
         token: w.usd.clone(),
@@ -156,7 +156,10 @@ fn arm_and_sweep_publish_events() {
 fn sweep_before_arm_is_not_armed() {
     let w = world();
     w.pay_usd(XLM);
-    assert_eq!(w.fwd.try_sweep(&w.from, &w.usd), Err(Ok(Error::NotArmed)));
+    assert_eq!(
+        w.fwd.try_sweep(&w.from, &w.usd, &0),
+        Err(Ok(Error::NotArmed))
+    );
 }
 
 #[test]
@@ -169,7 +172,7 @@ fn sweep_unlisted_token_is_refused() {
         .address();
     StellarAssetClient::new(&w.env, &other).mint(&w.from, &XLM);
     assert_eq!(
-        w.fwd.try_sweep(&w.from, &other),
+        w.fwd.try_sweep(&w.from, &other, &0),
         Err(Ok(Error::TokenNotListed))
     );
 }
@@ -209,7 +212,7 @@ fn sweep_needs_no_auth_from_anyone_outside() {
     w.arm();
     w.pay_usd(XLM);
     w.env.set_auths(&[]);
-    assert_eq!(w.fwd.sweep(&w.from, &w.usd), XLM);
+    assert_eq!(w.fwd.sweep(&w.from, &w.usd, &0), XLM);
 }
 
 #[test]
@@ -218,18 +221,18 @@ fn native_sweep_keeps_floor() {
     w.arm();
     w.pay_xlm(3 * XLM);
     assert_eq!(
-        w.fwd.try_sweep(&w.from, &w.xlm),
+        w.fwd.try_sweep(&w.from, &w.xlm, &0),
         Err(Ok(Error::NothingToSweep))
     );
     w.pay_xlm(XLM);
     assert_eq!(
-        w.fwd.try_sweep(&w.from, &w.xlm),
+        w.fwd.try_sweep(&w.from, &w.xlm, &0),
         Err(Ok(Error::NothingToSweep))
     );
     w.pay_xlm(3 * XLM);
-    assert_eq!(w.fwd.sweep(&w.from, &w.xlm), 3 * XLM);
+    assert_eq!(w.fwd.sweep(&w.from, &w.xlm, &0), 3 * XLM);
     assert_eq!(
-        w.fwd.try_sweep(&w.from, &w.xlm),
+        w.fwd.try_sweep(&w.from, &w.xlm, &0),
         Err(Ok(Error::NothingToSweep))
     );
     assert_eq!(w.balance(&w.xlm, &w.from), 4 * XLM);
@@ -243,10 +246,10 @@ fn allowance_dies_after_until() {
     w.pay_usd(2 * XLM);
     w.env.ledger().set_sequence_number(START + LIFE);
     StellarAssetClient::new(&w.env, &w.usd).mint(&w.from, &XLM);
-    assert_eq!(w.fwd.sweep(&w.from, &w.usd), 3 * XLM);
+    assert_eq!(w.fwd.sweep(&w.from, &w.usd, &0), 3 * XLM);
     w.pay_usd(XLM);
     w.env.ledger().set_sequence_number(START + LIFE + 1);
-    assert!(w.fwd.try_sweep(&w.from, &w.usd).is_err());
+    assert!(w.fwd.try_sweep(&w.from, &w.usd, &0).is_err());
     assert_eq!(w.balance(&w.usd, &w.from), XLM);
 }
 
@@ -258,7 +261,7 @@ fn rearm_same_plan_extends() {
     w.fwd.arm(&w.from, &w.plan(), &(START + 2 * LIFE + 5));
     w.pay_usd(XLM);
     w.env.ledger().set_sequence_number(START + 2 * LIFE + 5);
-    assert_eq!(w.fwd.sweep(&w.from, &w.usd), XLM);
+    assert_eq!(w.fwd.sweep(&w.from, &w.usd, &0), XLM);
 }
 
 #[test]
@@ -328,7 +331,7 @@ fn delivery_keeps_the_record_alive() {
     };
     assert!(left(&w) < KEEP);
     w.pay_usd(XLM);
-    w.fwd.sweep(&w.from, &w.usd);
+    w.fwd.sweep(&w.from, &w.usd, &0);
     assert_eq!(left(&w), KEEP);
 }
 
@@ -363,4 +366,36 @@ fn bad_plan_without_links() {
         links: 0,
         ..w.plan()
     });
+}
+
+#[test]
+fn a_renewal_survives_a_lower_network_limit() {
+    let w = world();
+    let limit = w.env.ledger().max_live_until_ledger();
+    w.fwd.arm(&w.from, &w.plan(), &(limit + 1_000));
+    let armed = Armed {
+        from: w.from.clone(),
+        to: w.to.clone(),
+        until: limit,
+    };
+    assert_eq!(
+        w.env.events().all().filter_by_contract(&w.fwd.address),
+        [armed.to_xdr(&w.env, &w.fwd.address)]
+    );
+    w.pay_usd(XLM);
+    assert_eq!(w.fwd.sweep(&w.from, &w.usd, &0), XLM);
+}
+
+#[test]
+fn the_caller_can_leave_more_behind_but_never_less_than_the_floor() {
+    let w = world();
+    w.arm();
+    w.pay_xlm(10 * XLM);
+    assert_eq!(w.fwd.sweep(&w.from, &w.xlm, &(6 * XLM)), 4 * XLM);
+    assert_eq!(w.fwd.sweep(&w.from, &w.xlm, &i128::MIN), 2 * XLM);
+    assert_eq!(w.balance(&w.xlm, &w.from), 4 * XLM);
+    assert_eq!(
+        w.fwd.try_sweep(&w.from, &w.xlm, &i128::MAX),
+        Err(Ok(Error::NothingToSweep))
+    );
 }

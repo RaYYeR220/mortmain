@@ -16,8 +16,8 @@ enum Step {
     Arm { life: u32 },
     ArmWithAnotherWallet,
     ArmWithoutFloor,
-    SweepUsd,
-    SweepXlm,
+    SweepUsd { leave: i128 },
+    SweepXlm { leave: i128 },
     SweepUnlisted,
     Wait(u32),
 }
@@ -29,8 +29,8 @@ fn step() -> impl Strategy<Value = Step> {
         (0u32..40).prop_map(|life| Step::Arm { life }),
         Just(Step::ArmWithAnotherWallet),
         Just(Step::ArmWithoutFloor),
-        Just(Step::SweepUsd),
-        Just(Step::SweepXlm),
+        (-XLM..60 * XLM).prop_map(|leave| Step::SweepUsd { leave }),
+        (-XLM..12 * XLM).prop_map(|leave| Step::SweepXlm { leave }),
         Just(Step::SweepUnlisted),
         (1u32..30).prop_map(Step::Wait),
     ]
@@ -80,14 +80,14 @@ fn run(w: &World, steps: &[Step]) -> Result<(), TestCaseError> {
                 prop_assert_eq!(got, Err(Ok(Error::PlanMismatch)));
             }
             Step::ArmWithAnotherWallet | Step::ArmWithoutFloor => {}
-            Step::SweepUsd => {
-                let _ = w.fwd.try_sweep(&w.from, &w.usd);
+            Step::SweepUsd { leave } => {
+                let _ = w.fwd.try_sweep(&w.from, &w.usd, leave);
             }
-            Step::SweepXlm => {
-                let _ = w.fwd.try_sweep(&w.from, &w.xlm);
+            Step::SweepXlm { leave } => {
+                let _ = w.fwd.try_sweep(&w.from, &w.xlm, leave);
             }
             Step::SweepUnlisted => {
-                prop_assert!(w.fwd.try_sweep(&w.from, &unlisted).is_err());
+                prop_assert!(w.fwd.try_sweep(&w.from, &unlisted, &0).is_err());
             }
             Step::Wait(n) => env.ledger().set_sequence_number(now + n),
         }
@@ -122,8 +122,8 @@ fn the_steps_do_move_money() {
         Step::PayUsd(XLM),
         Step::PayXlm(6 * XLM),
         Step::Arm { life: 30 },
-        Step::SweepUsd,
-        Step::SweepXlm,
+        Step::SweepUsd { leave: 0 },
+        Step::SweepXlm { leave: 0 },
     ];
     run(&w, &steps).unwrap();
     assert_eq!(w.balance(&w.usd, &w.to), XLM);

@@ -23,7 +23,8 @@ pub struct Forwarder;
 #[contractimpl]
 impl Forwarder {
     /// Renews the forwarder's allowance over every token in `plan` until ledger
-    /// `until`.
+    /// `until`, or as far as the network allows. That limit is a setting, and a
+    /// renewal fixed years ago must not fail because it was lowered.
     ///
     /// The first call binds `from` to `plan` for good; later calls must bring
     /// the same plan. Needs the authorisation of `from`.
@@ -46,6 +47,7 @@ impl Forwarder {
             }
         }
 
+        let until = until.min(e.ledger().max_live_until_ledger());
         for token in plan.tokens.iter() {
             TokenClient::new(&e, &token).approve(&from, &me, &i128::MAX, &until);
         }
@@ -58,11 +60,14 @@ impl Forwarder {
         Ok(())
     }
 
-    /// Moves the whole balance of `token` from `from` to its wallet and returns
-    /// the amount. Anyone may call it. XLM leaves the plan's `floor` behind.
+    /// Moves the balance of `token` from `from` to its wallet and returns the
+    /// amount. Anyone may call it. XLM leaves the plan's `floor` behind.
+    ///
+    /// `leave` can keep more than that on the address, normally 0. It is there
+    /// for the day the network asks accounts for a larger reserve than `floor`.
     ///
     /// Each delivery also keeps the address's record from being archived.
-    pub fn sweep(e: Env, from: Address, token: Address) -> Result<i128, Error> {
+    pub fn sweep(e: Env, from: Address, token: Address, leave: i128) -> Result<i128, Error> {
         let me = e.current_contract_address();
         let plan = Self::plan(e.clone(), from.clone()).ok_or(Error::NotArmed)?;
         if !plan.tokens.contains(&token) {
@@ -70,8 +75,8 @@ impl Forwarder {
         }
 
         let client = TokenClient::new(&e, &token);
-        let reserve = if token == native(&e) { plan.floor } else { 0 };
-        let amount = client.balance(&from) - reserve;
+        let floor = if token == native(&e) { plan.floor } else { 0 };
+        let amount = client.balance(&from) - floor.max(leave);
         if amount <= 0 {
             return Err(Error::NothingToSweep);
         }
