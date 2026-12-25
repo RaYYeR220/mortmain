@@ -202,6 +202,7 @@ export async function openCourier(
   o: Omit<CourierInput, 'net' | 'funder' | 'address' | 'start' | 'salt'> & { funder: Keypair },
 ): Promise<{ courier: Courier; receipt: Receipt }> {
   const { funder, ...rest } = o;
+  await client.requireContracts([o.asset]);
   const key = Keypair.random();
   const courier = deriveCourier({
     ...rest,
@@ -262,12 +263,17 @@ export async function checkDestination(
 /** What the wallet checks before it pays a courier that somebody else opened. */
 export async function checkCourier(client: Client, courier: Courier): Promise<Finding> {
   const { address, net } = courier.input;
-  const [account, ledger, history] = await Promise.all([
+  const [account, ledger, refundable, history] = await Promise.all([
     client.account(address),
     client.latestLedger(),
+    client.areStellarAssets(courier.plan.tokens),
     readHistory(net, address),
   ]);
   if (!account) return { status: 'fail', detail: 'The courier does not exist.' };
+  if (!refundable) return { status: 'fail', detail: 'The token has no contract yet, so a refund could not work.' };
+  if (courier.opensAt > ledger + 2 * COURIER_WINDOW + 1 || courier.refundOpensAt > ledger + MAX_REFUND_AFTER) {
+    return { status: 'fail', detail: 'The courier starts too far in the future and would hold the money until then.' };
+  }
 
   const known = [courier.deliver, courier.payOnly, courier.refund, ...(courier.close ? [courier.close] : [])];
   const expected = known.map(hashOf).sort().join();
@@ -290,13 +296,17 @@ export async function checkCourier(client: Client, courier: Courier): Promise<Fi
 }
 
 /**
- * Pays the exchange. If a speck of dust blocks the closing step, or somebody sent more
- * XLM than the order says, it sends the plain payment instead; the rest stays on the
- * courier and goes back to the wallet with `refund`.
+ * Pays the exchange. If a speck of dust blocks the closing step, or somebody sent far
+ * more XLM than the order says, it sends the plain payment instead; the rest stays on
+ * the courier and goes back to the wallet with `refund`.
+ *
+ * An XLM courier that is not closed here loses its reserve for good. So a smaller
+ * excess goes to the funder with the reserve, or anybody could burn it with dust.
  */
 export async function deliver(client: Client, courier: Courier, payer: Keypair): Promise<Receipt> {
   const { address, asset, amount } = courier.input;
-  if (asset.isNative() && (await client.balance(address, asset)) > amount + courier.plan.floor) {
+  const { floor } = courier.plan;
+  if (asset.isNative() && (await client.balance(address, asset)) - amount - floor > floor) {
     return client.sponsor(courier.payOnly, payer);
   }
   const first = await client.sponsor(courier.deliver, payer);
@@ -308,8 +318,8 @@ export async function deliver(client: Client, courier: Courier, payer: Keypair):
 export async function refund(client: Client, courier: Courier, payer: Keypair): Promise<Receipt> {
   if (!(await client.boundPlan(courier.input.address))) {
     // There is only one refund, so it must not fail on an archived contract.
-    const live = await client.restoreForwarder(payer);
-    if (!live.ok) return live;
+    const awake = await client.wakeContracts(courier.plan.tokens, payer);
+    if (!awake.ok) return awake;
     const receipt = await client.sponsor(courier.refund, payer);
     if (!receipt.ok) return receipt;
   }
@@ -328,8 +338,9 @@ export type CourierState =
 
 /**
  * Takes the next step of a courier, if there is one to take. Call it again and again
- * until it says `delivered`, `refunded` or `closed`. After `refunded`, or after a
- * delivery that left the account behind, calling it later frees the reserve.
+ * until it says `delivered`, `refunded` or `closed`. If the account is still there
+ * after that, calling it later frees the reserve. An XLM courier that was refunded
+ * stays, empty, with its reserve.
  */
 export async function advance(
   client: Client,
@@ -358,7 +369,7 @@ export async function advance(
     const done = receipt.ok || receipt.code === 'nothing_to_sweep';
     return { state: done ? 'refunded' : 'waiting to refund', receipt };
   }
-  if (!courier.close) return { state: 'closed' };
+  if (!courier.close) return { state: 'refunded' };
   if (ledger < courier.closeOpensAt) return { state: 'waiting to close' };
   const receipt = await client.sponsor(courier.close, payer);
   return { state: receipt.ok ? 'closed' : 'waiting to close', receipt };

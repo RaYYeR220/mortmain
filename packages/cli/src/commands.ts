@@ -221,7 +221,7 @@ async function finish(ctx: Context, courier: Courier, payer: Keypair): Promise<n
     }
     last = state;
     if (state === 'delivered' || state === 'refunded' || state === 'closed') {
-      const leftBehind = state !== 'closed' && (await client.account(address)) !== undefined;
+      const leftBehind = state !== 'closed' && !!courier.close && (await client.account(address)) !== undefined;
       if (leftBehind) say(`Run "mortmain resume" on this courier again later to free its reserve.`);
       ctx.result({ state, address, receipt, leftBehind });
       return state === 'refunded' ? 1 : 0;

@@ -18,7 +18,7 @@ code.same('sha256 of the wasm in this repository', wasmHash, toHex(hash(wasm)));
 const { entries } = await client.rpc.getLedgerEntries(codeKey(wasmHash));
 code.same('the network runs that code', 1, entries.length);
 
-const world = await makeWorld(client, report);
+const world = await makeWorld(client, report, process.argv.includes('--own-token'));
 const lanes = { receive, attack, reborn, send, sendBack, dust, rebuild };
 const results = await Promise.allSettled(Object.values(lanes).map((lane) => lane(world)));
 results.forEach((r, i) => {

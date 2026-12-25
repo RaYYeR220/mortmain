@@ -36,6 +36,7 @@ export async function openAddress(
 ): Promise<OpenedAddress> {
   const { net } = client;
   const { funder, onStep, key = Keypair.random(), ...wishes } = o;
+  await client.requireContracts(o.assets);
   const address = key.publicKey();
   const plan = newPlan({ net, latestLedger: await client.latestLedger(), ...wishes });
   const chain = deriveChain({ ...net, address, plan });
@@ -84,8 +85,9 @@ export async function renew(client: Client, chain: Chain, payer: Keypair): Promi
   const steps = account ? due(chain, account.sequence, ledger) : [];
   const done: Done<Step>[] = [];
   if (steps.length > 0) {
-    const live = await client.restoreForwarder(payer, chain.input.address);
-    if (!live.ok) throw new Error(`The forwarder is archived and could not be restored: ${live.code}.`);
+    const { address, plan } = chain.input;
+    const awake = await client.wakeContracts(plan.tokens, payer, address);
+    if (!awake.ok) throw new Error(`An archived contract could not be restored: ${awake.code}.`);
   }
   for (const step of steps) {
     const receipt = await client.sponsor(step.tx, payer);

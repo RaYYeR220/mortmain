@@ -14,7 +14,7 @@ import {
   xdr,
 } from '@stellar/stellar-sdk';
 import { toHex } from './derive.js';
-import type { Network } from './network.js';
+import { assetToString, type Network } from './network.js';
 import { LIFE, planFromScVal, type Plan } from './plan.js';
 import { codeKey, instanceKey, planKey } from './resources.js';
 
@@ -300,26 +300,33 @@ export class Client {
   }
 
   /**
-   * Brings the shared forwarder back if it was archived. Costs nothing if it was not.
-   * A renewal that meets an archived contract fails and is used up, so this goes first.
+   * Brings back whatever a renewal over `tokens` reads, if it was archived. Costs
+   * nothing if it was not. A renewal that meets an archived contract fails and is used
+   * up, so this goes first, and nothing is submitted unless it says ok.
    */
-  async restoreForwarder(payer: Keypair, address?: string): Promise<Receipt> {
+  async wakeContracts(tokens: string[], payer: Keypair, address?: string): Promise<Receipt> {
     const { forwarder, wasmHash } = this.net;
+    const needed = [instanceKey(forwarder), codeKey(wasmHash), ...tokens.map(instanceKey)];
     const record = address ? [planKey(forwarder, address)] : [];
-    return this.restore([instanceKey(forwarder), codeKey(wasmHash), ...record], payer);
+    return this.restore(needed, payer, record);
   }
 
-  private async restore(keys: xdr.LedgerKey[], payer: Keypair): Promise<Receipt> {
-    const { entries, latestLedger } = await this.rpc.getLedgerEntries(...keys);
-    const archived = entries.filter((e) => (e.liveUntilLedgerSeq ?? Infinity) < latestLedger);
-    if (archived.length === 0) return { ok: true, hash: '' };
+  /** `needed` entries have to exist. `optional` ones may be missing, but not archived. */
+  private async restore(needed: xdr.LedgerKey[], payer: Keypair, optional: xdr.LedgerKey[] = []): Promise<Receipt> {
+    const id = (key: xdr.LedgerKey) => key.toXdr('base64');
+    const { entries, latestLedger } = await this.rpc.getLedgerEntries(...needed, ...optional);
+    const isLive = (e: { liveUntilLedgerSeq?: number }) => (e.liveUntilLedgerSeq ?? Infinity) >= latestLedger;
+    const live = new Set(entries.filter(isLive).map((e) => id(e.key)));
+    const found = new Set(entries.map((e) => id(e.key)));
+    const asleep = [...needed, ...optional.filter((k) => found.has(id(k)))].filter((k) => !live.has(id(k)));
+    if (asleep.length === 0) return { ok: true, hash: '' };
     return this.prepareAndSubmit(payer, Operation.restoreFootprint({}), {
-      data: new SorobanDataBuilder().setReadWrite(archived.map((e) => e.key)).build(),
+      data: new SorobanDataBuilder().setReadWrite(asleep).build(),
       maxFee: MAX_STORAGE_FEE,
     });
   }
 
-  /** True when every contract is a built-in Stellar asset, so calling it runs nobody's code. */
+  /** True when every contract is deployed and a built-in Stellar asset, so calling it runs nobody's code. */
   async areStellarAssets(contracts: string[]): Promise<boolean> {
     const { entries } = await this.rpc.getLedgerEntries(...contracts.map(instanceKey));
     const builtIn = entries.filter(({ val }) => {
@@ -327,5 +334,20 @@ export class Client {
       return instance.instance.executable.type === 'contractExecutableStellarAsset';
     });
     return builtIn.length === contracts.length;
+  }
+
+  /** Deploys the built-in contract of a classic asset. Anyone may, once per asset. */
+  async deployAsset(asset: Asset, payer: Keypair): Promise<Receipt> {
+    return this.prepareAndSubmit(payer, Operation.createStellarAssetContract({ asset }));
+  }
+
+  /** Every asset can have a contract, but somebody has to deploy it once. Nothing here works before that. */
+  async requireContracts(assets: Asset[]): Promise<void> {
+    for (const asset of assets) {
+      if (!(await this.areStellarAssets([asset.contractId(this.net.passphrase)]))) {
+        const name = assetToString(asset);
+        throw new Error(`${name} has no contract on ${this.net.name} yet. Deploy it with "stellar contract asset deploy --asset ${name}".`);
+      }
+    }
   }
 }

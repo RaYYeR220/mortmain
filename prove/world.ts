@@ -21,7 +21,7 @@ export interface World {
 const PEOPLE = 16;
 const DOLLARS = 20;
 
-export async function makeWorld(client: Client, report: Report): Promise<World> {
+export async function makeWorld(client: Client, report: Report, ownToken: boolean): Promise<World> {
   const bank = await client.throwawayAccount();
   const people = Array.from({ length: PEOPLE }, () => Keypair.random());
   const poorExchange = Keypair.random();
@@ -39,7 +39,7 @@ export async function makeWorld(client: Client, report: Report): Promise<World> 
       ]),
     ], people);
   let dollar = usdc(client.net);
-  let made = await setup(dollar, [
+  let made = ownToken ? { ok: false, code: 'asked for --own-token' } : await setup(dollar, [
     Operation.changeTrust({ asset: dollar }),
     Operation.pathPaymentStrictReceive({
       sendAsset: Asset.native(),
@@ -53,6 +53,7 @@ export async function makeWorld(client: Client, report: Report): Promise<World> 
     report.note(`Testnet USDC cannot be bought right now (${made.code}), so a made-up TESTUSD stands in for it.`);
     dollar = new Asset('TESTUSD', bank.publicKey());
     made = await setup(dollar, []);
+    if (made.ok) made = await client.deployAsset(dollar, bank);
   }
   if (!made.ok) throw new Error(`Could not set up the proof: ${made.code}.`);
 

@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { Account, Asset, MuxedAccount, type Operation } from '@stellar/stellar-sdk';
+import { Account, Asset, Keypair, MuxedAccount, type Operation, type Transaction } from '@stellar/stellar-sdk';
 import {
   COURIER_WINDOW,
   CourierError,
   buildCourierBirth,
+  checkCourier,
+  deliver,
   deriveCourier,
   randomSalt,
   type CourierInput,
 } from '../src/courier.js';
+import type { Client } from '../src/client.js';
 import { hashOf } from '../src/derive.js';
 import { TESTNET } from '../src/network.js';
 import { PlanError, validatePlan } from '../src/plan.js';
@@ -149,5 +152,59 @@ describe('randomSalt', () => {
     const salts = Array.from({ length: 200 }, randomSalt);
     expect(salts.every((s) => s >= 0n && s < 1n << 53n)).toBe(true);
     expect(new Set(salts).size).toBe(200);
+  });
+});
+
+describe('deliver', () => {
+  const xlm = deriveCourier(input({ asset: Asset.native() }));
+  const { amount } = xlm.input;
+  const { floor } = xlm.plan;
+
+  async function sent(held: bigint) {
+    const used: Transaction[] = [];
+    const client = {
+      balance: async () => held,
+      sponsor: async (tx: Transaction) => (used.push(tx), { ok: true, hash: '' }),
+    };
+    await deliver(client as unknown as Client, xlm, Keypair.random());
+    return used;
+  }
+
+  it('closes an XLM courier even if somebody added dust, or its reserve would be lost', async () => {
+    expect(await sent(amount + floor)).toEqual([xlm.deliver]);
+    expect(await sent(amount + floor + 1n)).toEqual([xlm.deliver]);
+    expect(await sent(amount + 2n * floor)).toEqual([xlm.deliver]);
+  });
+
+  it('keeps a large excess for the wallet instead of merging it into the funder', async () => {
+    expect(await sent(amount + 2n * floor + 1n)).toEqual([xlm.payOnly]);
+  });
+});
+
+describe('checkCourier', () => {
+  const courier = deriveCourier(input({ refundAfter: 720 }));
+  const answer = async (ledger: number, tokenDeployed = true) => {
+    const client = {
+      account: async () => ({ masterWeight: 1, thresholds: [1, 1, 1], signers: [] }),
+      latestLedger: async () => ledger,
+      areStellarAssets: async () => tokenDeployed,
+    };
+    const online = globalThis.fetch;
+    globalThis.fetch = async () => new Response('{"_embedded":{"records":[]}}');
+    try {
+      return (await checkCourier(client as unknown as Client, courier)).detail;
+    } finally {
+      globalThis.fetch = online;
+    }
+  };
+
+  it('refuses a courier that would hold the money for a long time first', async () => {
+    const { start } = courier.input;
+    expect(await answer(start - 7)).toMatch(/too far in the future/);
+    expect(await answer(start - 6)).not.toMatch(/too far in the future/);
+  });
+
+  it('refuses a courier whose refund cannot work', async () => {
+    expect(await answer(courier.input.start, false)).toMatch(/no contract/);
   });
 });
