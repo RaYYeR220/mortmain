@@ -18,7 +18,7 @@ export interface World {
   untilLedger: (ledger: number) => Promise<void>;
 }
 
-const PEOPLE = 16;
+const PEOPLE = 18;
 const DOLLARS = 20;
 
 export async function makeWorld(client: Client, report: Report, ownToken: boolean): Promise<World> {

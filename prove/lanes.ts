@@ -19,6 +19,7 @@ import {
   type OpenedAddress,
   type Receipt,
 } from 'mortmain-sdk';
+import { createPasskeyWallet } from './passkey.js';
 import type { World } from './world.js';
 
 /** Compressed schedule, so that missed renewals happen within a minute. The logic is the same. */
@@ -147,21 +148,32 @@ export async function reborn(w: World): Promise<void> {
   lane.same('and names the reason', 'born-clean', report.checks.filter((c) => c.status === 'fail').map((c) => c.id).join());
 }
 
-/** A payment to an exchange, with a memo, from an account that deletes itself. */
-export async function send(w: World): Promise<void> {
+/** The whole story: exchange, address, real passkey wallet, courier, and back to the exchange. */
+export async function roundTrip(w: World): Promise<void> {
   const { client, dollar } = w;
-  const lane = w.report.lane('send');
-  const [funder, exchange, wallet] = [w.person(), w.person(), w.newWallet()];
-  const before = await client.balance(exchange.publicKey(), dollar);
+  const lane = w.report.lane('trip');
+  const [exchange, funder, helper, stranger] = [w.person(), w.person(), w.person(), w.person()];
+  const wallet = await createPasskeyWallet(client, funder);
+  if (!lane.works('passkey wallet created (OpenZeppelin smart account)', wallet.deployed)) return;
+
+  // The way out is prepared at the same time as the way in, only to save half a minute.
   const order = { exchange: exchange.publicKey(), asset: dollar, amount: FIVE, memo: { type: 'text', value: '1048576' } as const };
-  const { courier, receipt } = await openCourier(client, { ...order, wallet, funder });
+  const [opened, { courier, receipt }] = await Promise.all([
+    openAddress(client, { to: wallet.address, assets: [dollar], funder }),
+    openCourier(client, { ...order, wallet: wallet.address, funder: helper }),
+  ]);
+  if (!lane.works('deposit address opened for it', lastReceipt(opened))) return;
+  lane.works('exchange withdraws to the deposit address', await client.send(exchange, [pay(opened.address, dollar, '5')]));
+  for (const { receipt: swept } of await sweepAll(client, opened.chain, stranger)) lane.works('stranger delivers it', swept);
+  lane.same('passkey wallet holds', '5', text(await client.balance(wallet.address, dollar)));
+
   if (!lane.works('courier opened, key dead from the start', receipt)) return;
   const { address } = courier.input;
-  lane.same('the wallet checks it before paying', 'pass', (await checkCourier(client, courier)).status);
-  await client.send(funder, [pay(address, dollar, '5')]);
+  lane.same('the wallet checks the courier before paying it', 'pass', (await checkCourier(client, courier)).status);
+  lane.works('passkey signs, wallet pays the courier', await wallet.pay(address, dollar, 5));
   await w.untilLedger(courier.opensAt);
-  lane.works('courier pays the exchange, with the memo', await deliver(client, courier, funder));
-  lane.same('exchange received', '5', text((await client.balance(exchange.publicKey(), dollar)) - before));
+  lane.works('courier pays the exchange, with the memo', await deliver(client, courier, stranger));
+  lane.same('exchange has its money back', '20', text(await client.balance(exchange.publicKey(), dollar)));
   lane.same('courier still exists', false, (await client.account(address)) !== undefined);
 }
 
