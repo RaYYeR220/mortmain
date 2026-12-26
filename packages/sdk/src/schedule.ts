@@ -37,7 +37,7 @@ export function due(chain: Chain, sequence: bigint, ledger: number): Step[] {
 
 /** Renewals that can still be run, now or later, for an account at this sequence number. */
 export function renewalsLeft(chain: Chain, sequence: bigint): number {
-  return chain.links.filter(({ signerTx }) => signerTx && BigInt(signerTx.sequence) > sequence).length;
+  return chain.links.filter(({ armTx }) => BigInt(armTx.sequence) > sequence).length;
 }
 
 /** Hashes that must be the account's only signers at this sequence number. */

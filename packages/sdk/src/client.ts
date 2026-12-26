@@ -20,14 +20,20 @@ import { toHex } from './derive.js';
 import { assetToString, type Network } from './network.js';
 import { LIFE, planFromScVal, type Plan } from './plan.js';
 import { codeKey, instanceKey, planKey } from './resources.js';
+import { DAY, MONTH } from './units.js';
 
-/** Errors of the forwarder contract, by number. */
-export const FORWARDER_ERRORS: Record<number, string> = {
+/** Errors by number: first the forwarder's, then those of Stellar's token contract that it can run into. */
+export const CONTRACT_ERRORS: Record<number, string> = {
   1: 'plan_mismatch',
   2: 'not_armed',
   3: 'nothing_to_sweep',
   4: 'bad_plan',
   5: 'token_not_listed',
+  6: 'account_missing',
+  9: 'allowance_error',
+  10: 'balance_error',
+  11: 'balance_frozen',
+  13: 'trustline_missing',
 };
 
 export interface Receipt {
@@ -61,6 +67,8 @@ export interface AccountView {
   sponsoring: number;
   /** Stroops promised to open offers. */
   sellingLiabilities: bigint;
+  /** Ledger of the last transaction it made. Absent if it never made one. */
+  lastActive?: number;
 }
 
 export interface TrustlineView {
@@ -91,20 +99,25 @@ export function resultCode(json: Json): string {
   return Object.keys(json)[0] ?? 'unknown';
 }
 
+/** True if a call would first have to bring archived entries back. */
+const restores = ({ ext }: xdr.SorobanTransactionData) =>
+  ext.type === 'resourceExt' && ext.resourceExt.archivedSorobanEntries.length > 0;
+
 /** Turns a host error into a readable code. */
 export function simulationCode(error: string): string {
   const contract = /Error\(Contract, #(\d+)\)/.exec(error);
-  if (contract) return FORWARDER_ERRORS[Number(contract[1])] ?? `contract_error_${contract[1]}`;
+  if (contract) return CONTRACT_ERRORS[Number(contract[1])] ?? `contract_error_${contract[1]}`;
   return /Error\((\w+), (\w+)\)/.exec(error)?.slice(1).join('_').toLowerCase() ?? 'simulation_failed';
 }
 
 /** Most a stranger pays for delivering somebody else's money: 5 XLM. A delivery costs 0.01 to 0.3. */
 const MAX_CALL_FEE = 50_000_000n;
-/** Extending the shared forwarder for the full time costs about 14 XLM. */
+/** Extending the shared forwarder for the full time costs about 20 XLM on mainnet. */
 const MAX_STORAGE_FEE = 300_000_000n;
-
-/** Ledgers in 30 days. */
-const MONTH = 518_400;
+/** What a renewal reads has to live at least this much longer, an hour. Catching up can take many ledgers. */
+const SPARE = 720;
+/** Most a transaction offers per operation, in stroops. The network takes what the day costs, normally 100. */
+const FEE_PER_OPERATION = String(Number(BASE_FEE) * 100);
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -134,24 +147,33 @@ export class Client {
     return (await this.latest()).ledger;
   }
 
-  /** Sends a transaction and waits until the network has decided. */
+  /**
+   * Sends a transaction and waits until the network has decided. Never throws: the
+   * server may drop the connection after the transaction went through, so an answer
+   * that got lost is asked for again.
+   */
   async submit(tx: Transaction | FeeBumpTransaction): Promise<Receipt> {
     const hash = toHex(tx.hash());
-    let sent = await this.rpc.sendTransaction(tx);
-    for (let i = 0; sent.status === 'TRY_AGAIN_LATER' && i < 5; i++) {
-      await pause(2_000);
-      sent = await this.rpc.sendTransaction(tx);
+    let refusal: string | undefined;
+    let lost = false;
+    for (let i = 0; i < 6; i++) {
+      if (i > 0) await pause(2_000);
+      const sent = await this.rpc.sendTransaction(tx).catch(() => undefined);
+      lost ||= !sent;
+      if (sent && sent.status !== 'TRY_AGAIN_LATER') {
+        const result = sent.errorResult?.toJson() as { result: Json } | undefined;
+        refusal = sent.status === 'ERROR' ? (result ? resultCode(result.result) : 'rejected') : undefined;
+        break;
+      }
+      refusal = sent && 'network_busy';
     }
-    if (sent.status === 'ERROR') {
-      const result = sent.errorResult?.toJson() as { result: Json } | undefined;
-      return { ok: false, hash, code: result ? resultCode(result.result) : 'rejected' };
-    }
-    if (sent.status === 'TRY_AGAIN_LATER') return { ok: false, hash, code: 'network_busy' };
+    if (refusal && !lost) return { ok: false, hash, code: refusal };
 
-    for (let i = 0; i < 60; i++) {
+    // A refusal after a lost answer may only mean that the first attempt got in.
+    for (let i = 0; i < (refusal ? 10 : 60); i++) {
       await pause(1_000);
-      const got = await this.rpc.getTransaction(hash);
-      if (got.status === rpc.Api.GetTransactionStatus.NOT_FOUND) continue;
+      const got = await this.rpc.getTransaction(hash).catch(() => undefined);
+      if (!got || got.status === rpc.Api.GetTransactionStatus.NOT_FOUND) continue;
       if (got.status === rpc.Api.GetTransactionStatus.SUCCESS) {
         const receipt: Receipt = { ok: true, hash, ledger: got.ledger };
         if (got.returnValue) receipt.returnValue = scValToNative(got.returnValue);
@@ -160,13 +182,13 @@ export class Client {
       const result = got.resultXdr.toJson() as { result: Json };
       return { ok: false, hash, ledger: got.ledger, code: resultCode(result.result) };
     }
-    return { ok: false, hash, code: 'timed_out' };
+    return { ok: false, hash, code: refusal ?? 'timed_out' };
   }
 
   /** Signs and sends classic operations from `payer`. */
   async send(payer: Keypair, operations: xdr.Operation[], extraSigners: Keypair[] = []): Promise<Receipt> {
     const builder = new TransactionBuilder(await this.rpc.getAccount(payer.publicKey()), {
-      fee: String(Number(BASE_FEE) * 100),
+      fee: FEE_PER_OPERATION,
       networkPassphrase: this.net.passphrase,
     }).setTimeout(120);
     for (const op of operations) builder.addOperation(op);
@@ -180,8 +202,8 @@ export class Client {
    * `payer` gets no say over what the transaction does.
    */
   async sponsor(inner: Transaction, payer: Keypair): Promise<Receipt> {
-    const fee = BigInt(inner.fee) + BigInt(inner.operations.length + 1) * BigInt(BASE_FEE) * 100n;
-    const bump = TransactionBuilder.buildFeeBumpTransaction(payer, String(fee), inner, this.net.passphrase);
+    // The fee that was fixed for contract calls comes on top of this by itself.
+    const bump = TransactionBuilder.buildFeeBumpTransaction(payer, FEE_PER_OPERATION, inner, this.net.passphrase);
     bump.sign(payer);
     return this.submit(bump);
   }
@@ -196,17 +218,19 @@ export class Client {
     if (rpc.Api.isSimulationError(sim)) return simulationCode(sim.error);
     const today = sim.transactionData.build();
     // The network would restore archived entries on the fly, but only if the footprint said so.
-    if (today.ext.type === 'resourceExt' && today.ext.resourceExt.archivedSorobanEntries.length > 0) return 'entry_archived';
+    if (restores(today)) return 'entry_archived';
     const { ext } = (tx.toEnvelope() as xdr.TransactionEnvelopeTx).v1.tx;
     const fixed = (ext as xdr.TransactionExtSorobanData).sorobanData;
-    const needed = today.resources;
-    const keys = ({ footprint }: xdr.SorobanResources) =>
-      [...footprint.readOnly, ...footprint.readWrite].map((key) => key.toXdr('base64'));
-    const known = new Set(keys(fixed.resources));
+    const [needed, limit] = [today.resources, fixed.resources];
+    const has = (list: xdr.LedgerKey[], key: xdr.LedgerKey) => list.some((k) => k.toXdr('base64') === key.toXdr('base64'));
+    const { readOnly, readWrite } = limit.footprint;
     const fits =
       BigInt(sim.minResourceFee) <= BigInt(fixed.resourceFee) &&
-      needed.instructions <= fixed.resources.instructions &&
-      keys(needed).every((key) => known.has(key));
+      needed.instructions <= limit.instructions &&
+      needed.diskReadBytes <= limit.diskReadBytes &&
+      needed.writeBytes <= limit.writeBytes &&
+      needed.footprint.readWrite.every((key) => has(readWrite, key)) &&
+      needed.footprint.readOnly.every((key) => has(readOnly, key) || has(readWrite, key));
     return fits ? undefined : 'over_fixed_limits';
   }
 
@@ -216,22 +240,30 @@ export class Client {
     return this.prepareAndSubmit(payer, op);
   }
 
-  /** Delivers what `address` holds of `token`, except for `leave`, to its wallet. Anyone may do this. */
-  async sweep(address: string, token: string, payer: Keypair, leave = 0n): Promise<Receipt> {
+  /**
+   * Delivers what `address` holds of `token`, except for `leave`, to its wallet. Anyone
+   * may do this. A dry run costs nothing and returns the amount it would deliver.
+   */
+  async sweep(
+    address: string,
+    token: string,
+    payer: Keypair,
+    { leave = 0n, dryRun = false }: { leave?: bigint; dryRun?: boolean } = {},
+  ): Promise<Receipt> {
     const args = [new Address(address).toScVal(), new Address(token).toScVal(), nativeToScVal(leave, { type: 'i128' })];
     const op = Operation.invokeContractFunction({ contract: this.net.forwarder, function: 'sweep', args });
     // A delivery needs nobody's permission. Anything that asks for the payer's is a trap.
-    return this.prepareAndSubmit(payer, op, { allowAuth: false });
+    return this.prepareAndSubmit(payer, op, { allowAuth: false, dryRun });
   }
 
   private async prepareAndSubmit(
     payer: Keypair,
     op: xdr.Operation,
-    o: { data?: xdr.SorobanTransactionData; allowAuth?: boolean; maxFee?: bigint } = {},
+    o: { data?: xdr.SorobanTransactionData; allowAuth?: boolean; maxFee?: bigint; dryRun?: boolean } = {},
   ): Promise<Receipt> {
-    const { data, allowAuth = true, maxFee = MAX_CALL_FEE } = o;
+    const { data, allowAuth = true, maxFee = MAX_CALL_FEE, dryRun = false } = o;
     const builder = new TransactionBuilder(await this.rpc.getAccount(payer.publicKey()), {
-      fee: String(Number(BASE_FEE) * 100),
+      fee: FEE_PER_OPERATION,
       networkPassphrase: this.net.passphrase,
     })
       .addOperation(op)
@@ -241,7 +273,11 @@ export class Client {
     const sim = await this.rpc.simulateTransaction(built);
     if (rpc.Api.isSimulationError(sim)) return { ok: false, hash: '', code: simulationCode(sim.error) };
     if (!allowAuth && sim.result?.auth.length) return { ok: false, hash: '', code: 'asks_for_a_signature' };
-    if (BigInt(sim.minResourceFee) > maxFee) return { ok: false, hash: '', code: 'costs_too_much' };
+    if (BigInt(sim.minResourceFee) > maxFee) {
+      // The network restores what was archived on the fly, at the expense of whoever calls.
+      return { ok: false, hash: '', code: restores(sim.transactionData.build()) ? 'storage_expired' : 'costs_too_much' };
+    }
+    if (dryRun) return { ok: true, hash: '', returnValue: sim.result && scValToNative(sim.result.retval) };
     const tx = rpc.assembleTransaction(built, sim).build();
     tx.sign(payer);
     return this.submit(tx);
@@ -257,6 +293,7 @@ export class Client {
     const [masterWeight, low, medium, high] = account.thresholds.toXdr() as unknown as number[];
     const v1 = account.ext.type === 'v1' ? account.ext.v1 : undefined;
     const v2 = v1?.ext.type === 'v2' ? v1.ext.v2 : undefined;
+    const v3 = v2?.ext.type === 'v3' ? v2.ext.v3 : undefined;
     return {
       sequence: BigInt(account.seqNum),
       xlm: BigInt(account.balance),
@@ -273,6 +310,7 @@ export class Client {
       sponsored: v2?.numSponsored ?? 0,
       sponsoring: v2?.numSponsoring ?? 0,
       sellingLiabilities: BigInt(v1?.liabilities.selling ?? 0),
+      ...(v3 && { lastActive: v3.seqLedger }),
     };
   }
 
@@ -314,7 +352,7 @@ export class Client {
    * lost more than a month, so repeating it costs nothing.
    *
    * Renewals and deliveries do the same for all but the forwarder's code, which is
-   * shared by every address and costs about 14 XLM for the full time.
+   * shared by every address and costs about 20 XLM for the full time on mainnet.
    */
   async extendStorage(address: string, payer: Keypair): Promise<Receipt> {
     const tokens = (await this.boundPlan(address))?.plan.tokens ?? [];
@@ -333,20 +371,20 @@ export class Client {
 
   /**
    * Restores whatever a renewal over `tokens` reads, if it was archived, and extends
-   * what would be archived within `lasting` ledgers. Costs nothing if there is nothing
-   * to do. A renewal that meets an archived entry fails and is used up, so this goes
-   * first, and nothing is submitted unless it says ok.
+   * what would be archived within `lasting` ledgers, an hour unless told otherwise.
+   * Costs nothing if there is nothing to do. A renewal that meets an archived entry
+   * fails and is used up, so this goes first, and nothing is submitted unless it says ok.
    */
   async wakeContracts(
     tokens: string[],
     payer: Keypair,
     o: { address?: string; lasting?: number; extendTo?: number } = {},
   ): Promise<Receipt> {
-    const { address, lasting = 0, extendTo = lasting + MONTH } = o;
+    const { address, lasting = SPARE, extendTo = lasting + DAY } = o;
     const needed = this.sharedKeys(tokens);
     const record = address ? [planKey(this.net.forwarder, address)] : [];
     const restored = await this.restore(needed, payer, record);
-    if (!restored.ok || lasting === 0) return restored;
+    if (!restored.ok) return restored;
 
     const { entries, latestLedger } = await this.rpc.getLedgerEntries(...needed, ...record);
     const aging = entries.filter((e) => (e.liveUntilLedgerSeq ?? Infinity) - latestLedger < lasting);
@@ -381,6 +419,15 @@ export class Client {
       data: new SorobanDataBuilder().setReadWrite(asleep).build(),
       maxFee: MAX_STORAGE_FEE,
     });
+  }
+
+  /** Hash of the code a contract runs, hex. Absent if there is no such contract, or no code of its own. */
+  async codeOf(contract: string): Promise<string | undefined> {
+    const [entry] = (await this.rpc.getLedgerEntries(instanceKey(contract))).entries;
+    if (!entry) return undefined;
+    const instance = (entry.val as xdr.LedgerEntryDataContractData).contractData.val as xdr.ScValContractInstance;
+    const { executable } = instance.instance;
+    return executable.type === 'contractExecutableWasm' ? toHex(executable.wasmHash.toXdr()) : undefined;
   }
 
   /** True when every contract is deployed and a built-in Stellar asset, so calling it runs nobody's code. */

@@ -2,9 +2,10 @@ import { Account, Asset, Keypair, Memo, Operation, StrKey, Transaction, extractB
 import { birthTransaction, keylessOperations } from './birth.js';
 import type { Client, Receipt } from './client.js';
 import { addressTx, buildArmTx, hashOf, withFee } from './derive.js';
-import { bornClean, readHistory, type Finding } from './history.js';
+import { bornClean, horizon, readHistory, type Finding } from './history.js';
 import { assetToString, parseAsset, type Network } from './network.js';
-import { LIFE, validateWallet, type Plan } from './plan.js';
+import { BASE_RESERVE, LIFE, reserveToLeave, validateWallet, type Plan } from './plan.js';
+import { MONTH, toDecimal } from './units.js';
 
 /**
  * A courier carries one payment from a contract wallet to an exchange. Exchanges
@@ -20,10 +21,9 @@ export const REFUND_AFTER = 720;
 /** Default wait between the refund and closing the account: about 4 hours. */
 export const CLOSE_AFTER = 2_880;
 /** Longest wait a courier may impose before money can go back: 30 days. */
-const MAX_REFUND_AFTER = 518_400;
+const MAX_REFUND_AFTER = MONTH;
 /** How long after the refund opens its contracts have to stay in storage: a week. */
 const REFUND_MARGIN = 120_960;
-const BASE_RESERVE = 5_000_000n;
 const MAX_MEMO_BYTES = 28;
 
 export interface CourierMemo {
@@ -48,6 +48,8 @@ export interface CourierInput {
   start: number;
   refundAfter?: number;
   closeAfter?: number;
+  /** What the network asked accounts to hold per entry when the courier was opened, in stroops. */
+  baseReserve?: bigint;
   /** From `randomSalt()`. Keeps the transactions secret until they are used. */
   salt: bigint;
 }
@@ -139,9 +141,6 @@ function validateCourier(input: CourierInput): void {
   }
 }
 
-const toAmount = (stroops: bigint) =>
-  `${stroops / 10_000_000n}.${String(stroops % 10_000_000n).padStart(7, '0')}`;
-
 /** Works out everything a courier can ever do. The same input always gives the same courier. */
 export function deriveCourier(input: CourierInput): Courier {
   validateCourier(input);
@@ -157,7 +156,7 @@ export function deriveCourier(input: CourierInput): Courier {
   // Any value up to the account's own sequence is valid here, so this is where the salt hides.
   const minSequence = salt % base;
 
-  const pay = Operation.payment({ destination: exchange, asset, amount: toAmount(input.amount) });
+  const pay = Operation.payment({ destination: exchange, asset, amount: toDecimal(input.amount) });
   const dropTrust = assets.map((a) => Operation.changeTrust({ asset: a, limit: '0' }));
   const merge = Operation.accountMerge({ destination: funder });
 
@@ -177,7 +176,7 @@ export function deriveCourier(input: CourierInput): Courier {
     life: LIFE,
     links: 1,
     base,
-    floor: (2n + BigInt(assets.length) + signerCount) * BASE_RESERVE,
+    floor: (2n + BigInt(assets.length) + signerCount) * (input.baseReserve ?? BASE_RESERVE),
   };
   const deliver = classic(1n, opensAt, [pay, ...dropTrust, merge], memo);
   const payOnly = classic(2n, opensAt, [pay], memo);
@@ -201,7 +200,7 @@ export function buildCourierBirth(courier: Courier, funder: Account): Transactio
 /** Opens a courier for real. Its key exists only inside this function. */
 export async function openCourier(
   client: Client,
-  o: Omit<CourierInput, 'net' | 'funder' | 'address' | 'start' | 'salt'> & { funder: Keypair },
+  o: Omit<CourierInput, 'net' | 'funder' | 'address' | 'start' | 'salt' | 'baseReserve'> & { funder: Keypair },
 ): Promise<{ courier: Courier; receipt: Receipt }> {
   const { funder, ...rest } = o;
   await client.requireContracts([o.asset]);
@@ -210,12 +209,14 @@ export async function openCourier(
   const awake = await client.wakeContracts([o.asset.contractId(client.net.passphrase)], funder, { lasting });
   if (!awake.ok) throw new Error(`The contracts behind a refund could not be kept in storage: ${awake.code}.`);
   const key = Keypair.random();
+  const { ledger, baseReserve } = await client.latest();
   const courier = deriveCourier({
     ...rest,
     net: client.net,
     funder: funder.publicKey(),
     address: key.publicKey(),
-    start: (await client.latestLedger()) + 1,
+    start: ledger + 1,
+    baseReserve,
     salt: randomSalt(),
   });
   const birth = buildCourierBirth(courier, await client.rpc.getAccount(funder.publicKey()));
@@ -225,15 +226,16 @@ export async function openCourier(
 
 /** Everything needed to finish or refund a courier later. Keep it private until it is delivered. */
 export function courierToJson({ input }: Courier): string {
-  const { net, asset, amount, salt, ...rest } = input;
-  const saved = { ...rest, network: net.name, asset: assetToString(asset), amount: String(amount), salt: String(salt) };
-  return JSON.stringify(saved, null, 2);
+  const { net, asset, ...rest } = input;
+  const saved = { ...rest, network: net.name, asset: assetToString(asset) };
+  return JSON.stringify(saved, (_, value: unknown) => (typeof value === 'bigint' ? String(value) : value), 2);
 }
 
 export function courierFromJson(net: Network, json: string): Courier {
-  const { network, asset, amount, salt, ...rest } = JSON.parse(json);
+  const { network, asset, amount, salt, baseReserve = BASE_RESERVE, ...rest } = JSON.parse(json);
   if (network !== net.name) throw new Error(`This courier is on ${network}, not on ${net.name}.`);
-  return deriveCourier({ ...rest, net, asset: parseAsset(net, asset), amount: BigInt(amount), salt: BigInt(salt) });
+  const numbers = { amount: BigInt(amount), salt: BigInt(salt), baseReserve: BigInt(baseReserve) };
+  return deriveCourier({ ...rest, ...numbers, net, asset: parseAsset(net, asset) });
 }
 
 /**
@@ -336,16 +338,35 @@ export async function deliver(client: Client, courier: Courier, payer: Keypair):
  * for about 173 days: the permission it needs cannot be signed for longer.
  */
 export async function refund(client: Client, courier: Courier, payer: Keypair): Promise<Receipt> {
-  if (!(await client.boundPlan(courier.input.address))) {
+  const { address, asset } = courier.input;
+  const { base, tokens } = courier.plan;
+  // Read before the plan: a refund that somebody else runs in between must not look like a failed one.
+  const before = await client.account(address);
+  if (!(await client.boundPlan(address))) {
+    if (before && before.sequence >= base + 3n) return { ok: false, hash: '', code: 'refund_used_up' };
     // There is only one refund, so it must not fail on an archived contract.
-    const awake = await client.wakeContracts(courier.plan.tokens, payer);
+    const awake = await client.wakeContracts(tokens, payer);
     if (!awake.ok) return awake;
     const problem = await client.rehearse(courier.refund);
     if (problem) return { ok: false, hash: '', code: problem };
     const receipt = await client.sponsor(courier.refund, payer);
     if (!receipt.ok) return receipt;
   }
-  return client.sweep(courier.input.address, courier.plan.tokens[0]!, payer);
+  const [account, { baseReserve }] = await Promise.all([client.account(address), client.latest()]);
+  // XLM the network does not let go of has to stay, or the whole transfer fails.
+  const leave = asset.isNative() ? reserveToLeave(courier.plan, account?.subentries ?? 0, baseReserve) : 0n;
+  return client.sweep(address, tokens[0]!, payer, { leave });
+}
+
+/**
+ * How a courier's payment ended, according to the network's history. `unknown` while
+ * it has not ended, or when the history server does not answer.
+ */
+export async function courierOutcome(client: Client, courier: Courier): Promise<'delivered' | 'returned' | 'unknown'> {
+  const worked = async (tx: Transaction) =>
+    (await horizon<{ successful: boolean }>(client.net, `/transactions/${hashOf(tx)}`))?.successful === true;
+  const [delivered, paid, refunded] = await Promise.all([courier.deliver, courier.payOnly, courier.refund].map(worked));
+  return delivered || paid ? 'delivered' : refunded ? 'returned' : 'unknown';
 }
 
 export type CourierState =
@@ -356,13 +377,22 @@ export type CourierState =
   | 'waiting to refund'
   | 'refunded'
   | 'waiting to close'
-  | 'closed';
+  | 'closed'
+  | 'gone'
+  | 'stuck';
 
 /**
  * Takes the next step of a courier, if there is one to take. Call it again and again
- * until it says `delivered`, `refunded` or `closed`. If the account is still there
- * after that, calling it later frees the reserve. An XLM courier that was refunded
- * stays, empty, with its reserve.
+ * until it says `delivered` or `refunded`. If the account is still there after that,
+ * calling it later frees the reserve and says `closed`. An XLM courier that was
+ * refunded stays, empty, with its reserve.
+ *
+ * A receipt that is not ok comes with the state that is still to be left. Without a
+ * ledger, nothing was used up and the next call tries again.
+ *
+ * `waiting to close`, `closed` and `gone` do not say who got the money, because any
+ * stranger may have taken the steps before. `courierOutcome` does. `stuck` means that
+ * the refund can no longer work.
  */
 export async function advance(
   client: Client,
@@ -376,20 +406,22 @@ export async function advance(
     client.balance(address, asset),
     client.latestLedger(),
   ]);
-  if (!account) return { state: 'closed' };
+  if (!account) return { state: 'gone' };
 
   const left = asset.isNative() ? balance - floor : balance;
   if (account.sequence === base && ledger < courier.refundOpensAt) {
     if (left < amount) return { state: 'waiting for the money' };
     if (ledger < courier.opensAt) return { state: 'waiting to leave' };
     const receipt = await deliver(client, courier, payer);
-    return { state: receipt.ok ? 'delivered' : 'not delivered', receipt };
+    return { state: receipt.ok ? 'delivered' : receipt.ledger ? 'not delivered' : 'waiting to leave', receipt };
   }
   if (left > 0n || account.sequence < base + 3n) {
     if (ledger < courier.refundOpensAt) return { state: 'waiting to refund' };
     const receipt = await refund(client, courier, payer);
-    const done = receipt.ok || receipt.code === 'nothing_to_sweep';
-    return { state: done ? 'refunded' : 'waiting to refund', receipt };
+    if (receipt.ok) return { state: 'refunded', receipt };
+    if (receipt.code === 'nothing_to_sweep') return { state: 'refunded' };
+    const over = receipt.code === 'refund_used_up' || ledger > courier.refundOpensAt + courier.plan.life;
+    return { state: over ? 'stuck' : 'waiting to refund', receipt };
   }
   if (!courier.close) return { state: 'refunded' };
   if (ledger < courier.closeOpensAt) return { state: 'waiting to close' };

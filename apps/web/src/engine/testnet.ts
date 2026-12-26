@@ -4,6 +4,7 @@ import {
   advance,
   checkCourier,
   courierFromJson,
+  courierOutcome,
   courierToJson,
   loadChain,
   openAddress,
@@ -87,12 +88,15 @@ export const operations: Operations = {
   },
 
   async advanceCourier(accounts, { json }) {
-    const { state, receipt } = await advance(client, courierFromJson(TESTNET, json), payerOf(accounts));
-    const progress =
-      state === 'waiting for the money' || state === 'refunded' ? state
-      : state === 'delivered' || state === 'closed' ? 'delivered'
-      : state === 'waiting to close' ? 'refunded'
-      : 'moving';
+    const courier = courierFromJson(TESTNET, json);
+    const { state, receipt } = await advance(client, courier, payerOf(accounts));
+    if (state === 'stuck') throw new Error('The courier can no longer return this money.');
+    if (state === 'waiting to close' || state === 'closed' || state === 'gone') {
+      // Somebody else took the last step, or a closed tab did. The history may need a moment to know.
+      const outcome = await courierOutcome(client, courier);
+      return { progress: outcome === 'delivered' ? outcome : outcome === 'returned' ? 'refunded' : 'moving' };
+    }
+    const progress = state === 'waiting for the money' || state === 'delivered' || state === 'refunded' ? state : 'moving';
     return { progress, ...(receipt && { receipt }) };
   },
 

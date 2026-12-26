@@ -9,7 +9,7 @@ import { hashOf } from './derive.js';
 import type { Network } from './network.js';
 
 /** The longest an allowance can live on Stellar: the maximum entry lifetime, in ledgers. */
-const MAX_PERMISSION = 3_110_400;
+const LONGEST_PERMISSION = 3_110_400;
 /** Servers that go back this far have everything: the first ledgers of a network hold no user accounts. */
 const FIRST_LEDGERS = 128;
 
@@ -57,13 +57,16 @@ export function bornClean(o: {
   birth: xdr.Operation[] | undefined;
   /** Hashes of the transactions it was born to make. */
   known: Set<string>;
+  /** Ledgers a permission can live at most, if the network has raised that since. */
+  longestLife?: number;
 }): Finding {
   const { history, address, passphrase, birth, known } = o;
+  const longest = Math.max(LONGEST_PERMISSION, o.longestLife ?? 0);
   if (!history) return { status: 'unknown', detail: 'The history server did not answer, so its past was not checked.' };
 
   const { elderLedger } = history;
   // Anything the server has already dropped must be too old to matter.
-  const reachesFarEnough = elderLedger <= FIRST_LEDGERS || elderLedger + MAX_PERMISSION < o.ledger;
+  const reachesFarEnough = elderLedger <= FIRST_LEDGERS || elderLedger + longest < o.ledger;
 
   for (const { hash, envelope } of history.transactions) {
     const parsed = TransactionBuilder.fromXDR(envelope, passphrase);

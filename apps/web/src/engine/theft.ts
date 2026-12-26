@@ -1,5 +1,5 @@
 import { Account, Address, Keypair, Operation, TransactionBuilder, nativeToScVal, rpc, type Transaction, type xdr } from '@stellar/stellar-sdk';
-import { usdc, type Client, type Receipt } from 'mortmain-sdk';
+import { toDecimal, usdc, type Client, type Receipt } from 'mortmain-sdk';
 
 export type Theft = 'take' | 'revive' | 'approve' | 'delete';
 
@@ -21,10 +21,9 @@ export async function attempt(client: Client, theft: Theft, o: { deadKey: string
   ]);
   if (!account) throw new Error('That address does not exist on the network.');
 
-  const all = `${held / 10_000_000n}.${String(held % 10_000_000n).padStart(7, '0')}`;
   const operations: Record<Theft, () => xdr.Operation> = {
     // An empty address still gets a real attempt: the signature is refused before any amount matters.
-    take: () => Operation.payment({ destination: o.thief, asset: usdc(net), amount: held > 0n ? all : '1' }),
+    take: () => Operation.payment({ destination: o.thief, asset: usdc(net), amount: held > 0n ? toDecimal(held) : '1' }),
     revive: () => Operation.setOptions({ masterWeight: 1 }),
     approve: () =>
       Operation.invokeContractFunction({

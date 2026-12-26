@@ -9,7 +9,9 @@ const payer = await client.throwawayAccount();
 // Your user's smart wallet. It may not be deployed yet; any C-address works.
 const wallet = StrKey.encodeContract(randomBytes(32));
 
-const { address, chain } = await openAddress(client, { to: wallet, assets: [Asset.native()], funder: payer });
+const { ok, address, chain } = await openAddress(client, { to: wallet, assets: [Asset.native()], funder: payer });
+// Until this is true the address cannot deliver. renew(client, chain, payer) tries again.
+if (!ok) throw new Error('Do not use this address yet.');
 console.log(`give this to the exchange  ${address}`);
 console.log(`audit                      ${(await audit(client, address)).verdict}`);
 

@@ -2,7 +2,7 @@
 // exist: a larger reserve, a shorter storage limit, contracts that were archived. No
 // public network does that on request, so this starts a private one. Needs Docker.
 // Exits 1 if a single claim does not hold.
-import { Asset, Operation, type Keypair } from '@stellar/stellar-sdk';
+import { Asset, Keypair, Operation } from '@stellar/stellar-sdk';
 import {
   Client,
   audit,
@@ -10,7 +10,10 @@ import {
   instanceKey,
   missingReserve,
   openAddress,
+  openCourier,
   readFacts,
+  recover,
+  refund,
   renew,
   sweepAll,
   type OpenedAddress,
@@ -22,7 +25,7 @@ import { makeWorld, type World } from './world.js';
 
 /** The lowest limit the network's rules allow, 61 days. Today it is 180. */
 const LOWEST_LIMIT = 1_054_080;
-/** An entry nobody pays for is archived after this many ledgers, instead of 120 days. */
+/** An entry nobody pays for is archived after this many ledgers, instead of 7 days on testnet and 120 on mainnet. */
 const SOON = 40;
 /** Ledgers take a second here. */
 const SCHEDULE = { every: 30, life: 70, links: 20 };
@@ -60,11 +63,18 @@ function reserve({ setBaseReserve }: PrivateNetwork) {
     const { client, dollar } = w;
     const lane = w.report.lane('reserve');
     const [donor, stranger] = [w.person(), w.person()];
-    const open = (funder: Keypair): Promise<OpenedAddress> =>
-      openAddress(client, { to: w.newWallet(), assets: [dollar], funder, schedule: SCHEDULE });
-    const [used, idle, alone] = await Promise.all([open(w.person()), open(w.person()), open(w.person())]);
-    if (!lane.same('three addresses opened, each with 6 XLM', true, used.ok && idle.ok && alone.ok)) return;
+    const open = (o: Partial<Parameters<typeof openAddress>[1]> = {}): Promise<OpenedAddress> =>
+      openAddress(client, { to: w.newWallet(), assets: [dollar], funder: w.person(), schedule: SCHEDULE, ...o });
+    const key = Keypair.random();
+    const exit = { key: key.publicKey(), gap: SCHEDULE.life + 1 };
+    const [used, idle, alone, owned] = await Promise.all([open(), open(), open(), open({ exit })]);
+    if (!lane.same('four addresses opened, each with 6 XLM', true, [used, idle, alone, owned].every((o) => o.ok))) return;
     const xlmId = xlm.contractId(client.net.passphrase);
+    const sender = w.newWallet();
+    const { courier } = await openCourier(client, {
+      funder: w.person(), wallet: sender, exchange: donor.publicKey(), asset: xlm, amount: 50_000_000n, refundAfter: 60,
+    });
+    await client.send(donor, [pay(courier.input.address, xlm, '5')]);
 
     await setBaseReserve(10_000_000n);
     lane.same('the reserve per entry doubles, the audit still agrees', 'pass', await reserveCheck(client, used.address));
@@ -79,7 +89,7 @@ function reserve({ setBaseReserve }: PrivateNetwork) {
     await setBaseReserve(13_000_000n);
     lane.same('the reserve rises again: the audit raises the alarm', 'fail', await reserveCheck(client, idle.address));
     await client.send(donor, [pay(used.address, xlm, '2')]);
-    const greedy = await client.sweep(used.address, xlmId, stranger);
+    const greedy = await client.sweep(used.address, xlmId, stranger, { leave: 0n });
     // Dry runs assume the old reserve, so this one is refused by the network itself.
     lane.refused('stranger takes out the XLM the next renewal needs', 'invoke_host_function_trapped', greedy);
     for (const { receipt } of await sweepAll(client, used.chain, stranger)) lane.works('an honest delivery leaves enough behind', receipt);
@@ -94,9 +104,19 @@ function reserve({ setBaseReserve }: PrivateNetwork) {
     await client.send(donor, [pay(idle.address, xlm, text(missing))]);
     const helped = await renew(client, idle.chain, stranger);
     lane.same('with that, it renews', true, helped.length === 2 && helped.every((r) => r.receipt.ok));
+    lane.same('and the audit goes back to a note', 'warn', await reserveCheck(client, idle.address));
     const wasted = await client.sponsor(alone.chain.links[2]!.signerTx!, stranger);
     lane.refused('(known limit) a stranger wastes the renewal of the third, which nobody helped', 'set_options_low_reserve', wasted);
     lane.same('the audit says so', 'broken', (await audit(client, alone.address)).verdict);
+
+    await w.untilLedger(owned.receipts.at(-1)!.receipt.ledger! + exit.gap);
+    lane.refused('a recovery key with too little XLM would lock the address, so it is not used', 'low_reserve', await recover(client, owned.chain, key, stranger));
+    await client.send(donor, [pay(owned.address, xlm, text(await missingReserve(client, owned.chain)))]);
+    lane.works('with the missing XLM it takes over', await recover(client, owned.chain, key, stranger));
+
+    await w.untilLedger(courier.refundOpensAt);
+    lane.works('a courier opened before all this still returns its XLM, all but the larger reserve', await refund(client, courier, stranger));
+    lane.same('new addresses plan with the new reserve', '15.6', text((await open()).chain.input.plan.floor));
   };
 }
 

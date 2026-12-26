@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MuxedAccount, Account, Networks, xdr } from '@stellar/stellar-sdk';
-import { EVERY, LIFE, LINKS, PlanError, floorFor, planFromScVal, planToScVal, renewalReserve, validatePlan, type Plan } from '../src/plan.js';
+import { EVERY, LIFE, LINKS, PlanError, floorFor, reserveToLeave, planFromScVal, planToScVal, renewalReserve, validatePlan, type Plan } from '../src/plan.js';
 import { ADDRESS, FORWARDER, RECOVERY, USDC_ID, WALLET, XLM_ID, samplePlan } from './fixtures.js';
 
 const codeOf = (plan: Plan): string => {
@@ -39,6 +39,13 @@ describe('floorFor', () => {
       expect(floorFor(tokens.length - 1)).toBeGreaterThanOrEqual(renewalReserve(plan, Networks.TESTNET, doubled));
     }
     expect(floorFor(1)).toBe(60_000_000n);
+  });
+});
+
+describe('reserveToLeave', () => {
+  it('asks for the third more that the forwarder wants to see, but only if there are renewals to come', () => {
+    expect(reserveToLeave(samplePlan(), 2, 5_000_000n)).toBe(26_666_667n);
+    expect(reserveToLeave(samplePlan({ links: 1 }), 2, 5_000_000n)).toBe(20_000_000n);
   });
 });
 
@@ -87,5 +94,6 @@ describe('validatePlan', () => {
   it('refuses a recovery key that could wake up while the chain is healthy', () => {
     expect(codeOf(samplePlan({ exit: { key: RECOVERY, gap: 3_000_000 } }))).toBe('exit_gap_too_short');
     expect(codeOf(samplePlan({ exit: { key: WALLET, gap: 9_000_000 } }))).toBe('exit_key_malformed');
+    expect(codeOf(samplePlan({ exit: { key: RECOVERY, gap: 4_294_967_296 } }))).toBe('exit_gap_too_long');
   });
 });

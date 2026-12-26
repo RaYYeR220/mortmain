@@ -1,8 +1,8 @@
 import { Address, Contract, SorobanDataBuilder, nativeToScVal, xdr } from '@stellar/stellar-sdk';
 
 /**
- * Most a renewal may cost, in stroops. Its sponsor needs that much but gets the unused
- * part back. Rent is what grows, up to ten times until the network's state is full.
+ * Most a renewal may cost, in stroops. Its sponsor has to have that much, 10 XLM for two
+ * tokens, and gets the unused part back. Rent is what grows, up to ten times until the network's state is full.
  */
 export const armFee = (tokens: number): number => 40_000_000 + 30_000_000 * tokens;
 

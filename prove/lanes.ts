@@ -85,7 +85,7 @@ export async function lowered(w: World): Promise<void> {
   const lane = w.report.lane('limit');
   const [anyone, wallet] = [w.person(), w.newWallet()];
   const life = 3_500_000;
-  const opened = await openAddress(client, { to: wallet, assets: [dollar], funder: anyone, schedule: { life, links: 2 } });
+  const opened = await openAddress(client, { to: wallet, assets: [dollar], funder: anyone, schedule: { every: 1_000_000, life, links: 2 } });
   if (!lane.works('address opened with renewals 200 days long, 180 are allowed', lastReceipt(opened))) return;
   const { address, chain } = opened;
   const { plan } = chain.input;
@@ -95,7 +95,7 @@ export async function lowered(w: World): Promise<void> {
   for (const { receipt } of await sweepAll(client, chain, anyone)) lane.works('delivered', receipt);
   lane.same('wallet holds', '5', text(await client.balance(wallet, dollar)));
   const hopeless = buildArmTx(chain.input, { sequence: plan.base + 2n, opensAt: plan.start, until: plan.start + 3 * life });
-  lane.same('a renewal that cannot work is caught before it is spent', 'contract_error_9', await client.rehearse(hopeless));
+  lane.same('a renewal that cannot work is caught before it is spent', 'allowance_error', await client.rehearse(hopeless));
 }
 
 /** Everything here has to be refused, on an address with the real 100-year schedule. */

@@ -3,8 +3,12 @@ import { Account, Asset, Keypair, MuxedAccount, type Operation, type Transaction
 import {
   COURIER_WINDOW,
   CourierError,
+  advance,
   buildCourierBirth,
   checkCourier,
+  courierFromJson,
+  courierOutcome,
+  courierToJson,
   deliver,
   deriveCourier,
   randomSalt,
@@ -216,5 +220,118 @@ describe('checkCourier', () => {
     const week = 120_960;
     expect(await answer(start, { storedUntil: courier.refundOpensAt + week - 1 })).toMatch(/archived/);
     expect(await answer(start, { storedUntil: courier.refundOpensAt + week })).not.toMatch(/archived/);
+  });
+});
+
+describe('a larger account reserve', () => {
+  it('is paid for by couriers opened after it was raised, and survives saving', () => {
+    const raised = deriveCourier(input({ baseReserve: 13_000_000n }));
+    expect(raised.plan.floor).toBe(91_000_000n);
+    expect(deriveCourier(input()).plan.floor).toBe(35_000_000n);
+    expect(all(courierFromJson(net, courierToJson(raised)).input)).toEqual(all(raised.input));
+    expect(() => courierFromJson({ ...net, name: 'mainnet' }, courierToJson(raised))).toThrow(/on testnet/);
+  });
+});
+
+describe('advance', () => {
+  const courier = deriveCourier(input());
+  const xlm = deriveCourier(input({ asset: Asset.native() }));
+  const { base } = courier.plan;
+  const ok = { ok: true, hash: 'done', ledger: 9 };
+
+  /** One step of a courier whose account has used `used` sequence numbers, or is gone. */
+  async function step(
+    ledger: number,
+    o: { c?: typeof courier; used?: bigint; held?: bigint; answers?: object[]; swept?: object; bound?: boolean; baseReserve?: bigint } = {},
+  ) {
+    const { c = courier, used, held = c.input.amount, answers = [], swept = ok, bound = false, baseReserve = 5_000_000n } = o;
+    const sent: string[] = [];
+    const names = new Map([[c.deliver, 'deliver'], [c.payOnly, 'payOnly'], [c.refund, 'refund'], [c.close, 'close']]);
+    const client = {
+      net,
+      account: async () => (used === undefined ? undefined : { sequence: base + used, subentries: 2 }),
+      balance: async () => held,
+      latestLedger: async () => ledger,
+      latest: async () => ({ ledger, baseReserve }),
+      boundPlan: async () => (bound ? {} : undefined),
+      wakeContracts: async () => ({ ok: true, hash: '' }),
+      rehearse: async () => undefined,
+      sponsor: async (tx: Transaction) => (sent.push(names.get(tx)!), answers.shift() ?? ok),
+      sweep: async (_: string, __: string, ___: Keypair, { leave }: { leave: bigint }) => (sent.push(`sweep but ${leave}`), swept),
+    };
+    const { state, receipt } = await advance(client as unknown as Client, c, Keypair.random());
+    return { state, sent, code: receipt?.code };
+  }
+  const { opensAt, refundOpensAt, closeOpensAt } = courier;
+
+  it('pays the exchange as soon as the money is there', async () => {
+    expect(await step(opensAt, { used: 0n, held: 1n })).toMatchObject({ state: 'waiting for the money', sent: [] });
+    expect(await step(opensAt - 1, { used: 0n })).toMatchObject({ state: 'waiting to leave', sent: [] });
+    expect(await step(opensAt, { used: 0n })).toMatchObject({ state: 'delivered', sent: ['deliver'] });
+  });
+
+  it('tells a payment the exchange refused from one that was never submitted', async () => {
+    const noTrust = { ok: false, hash: 'x', ledger: 9, code: 'payment_no_trust' };
+    expect(await step(opensAt, { used: 0n, answers: [noTrust] })).toEqual({ state: 'not delivered', sent: ['deliver'], code: 'payment_no_trust' });
+    const poor = { ok: false, hash: 'x', code: 'tx_insufficient_balance' };
+    expect(await step(opensAt, { used: 0n, answers: [poor] })).toEqual({ state: 'waiting to leave', sent: ['deliver'], code: 'tx_insufficient_balance' });
+  });
+
+  it('returns what is left once the refund opens', async () => {
+    expect(await step(refundOpensAt - 1, { used: 1n })).toMatchObject({ state: 'waiting to refund', sent: [] });
+    expect(await step(refundOpensAt, { used: 1n })).toMatchObject({ state: 'refunded', sent: ['refund', 'sweep but 0'] });
+    expect(await step(refundOpensAt, { used: 3n, bound: true })).toMatchObject({ state: 'refunded', sent: ['sweep but 0'] });
+  });
+
+  it('leaves the XLM on it that the network does not let go of', async () => {
+    const refunding = { c: xlm, used: 3n, bound: true, held: 10n ** 9n };
+    expect((await step(refundOpensAt, refunding)).sent).toEqual(['sweep but 20000000']);
+    expect((await step(refundOpensAt, { ...refunding, baseReserve: 13_000_000n })).sent).toEqual(['sweep but 52000000']);
+  });
+
+  it('gives up when the only refund was used up or has run out', async () => {
+    expect(await step(refundOpensAt, { used: 3n })).toEqual({ state: 'stuck', sent: [], code: 'refund_used_up' });
+    const late = { ok: false, hash: '', code: 'allowance_error' };
+    const ended = refundOpensAt + courier.plan.life;
+    expect((await step(ended + 1, { used: 3n, bound: true, swept: late })).state).toBe('stuck');
+    expect((await step(ended, { used: 3n, bound: true, swept: late })).state).toBe('waiting to refund');
+    const busy = { ok: false, hash: '', code: 'network_busy' };
+    expect((await step(refundOpensAt, { used: 1n, answers: [busy] })).state).toBe('waiting to refund');
+  });
+
+  it('frees the reserve at the end', async () => {
+    expect((await step(closeOpensAt - 1, { used: 3n, held: 0n })).state).toBe('waiting to close');
+    expect(await step(closeOpensAt, { used: 3n, held: 0n })).toMatchObject({ state: 'closed', sent: ['close'] });
+    expect((await step(closeOpensAt, { c: xlm, used: 3n, held: xlm.plan.floor })).state).toBe('refunded');
+  });
+
+  it('does not call a courier delivered only because it is gone', async () => {
+    expect(await step(closeOpensAt)).toEqual({ state: 'gone', sent: [], code: undefined });
+  });
+});
+
+describe('courierOutcome', () => {
+  const courier = deriveCourier(input());
+  /** The outcome when the history server knows these transactions, by the hash each was born with. */
+  const outcome = async (known: Record<string, boolean>, up = true) => {
+    const online = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      const successful = known[String(url).split('/').at(-1)!];
+      return up && successful !== undefined ? Response.json({ successful }) : new Response('', { status: up ? 404 : 503 });
+    };
+    try {
+      return await courierOutcome({ net } as Client, courier);
+    } finally {
+      globalThis.fetch = online;
+    }
+  };
+  const [paid, paidOnly, refunded] = [courier.deliver, courier.payOnly, courier.refund].map(hashOf) as [string, string, string];
+
+  it('goes by what succeeded, not by what was tried', async () => {
+    expect(await outcome({ [paid]: true })).toBe('delivered');
+    expect(await outcome({ [paid]: false, [paidOnly]: true, [refunded]: true })).toBe('delivered');
+    expect(await outcome({ [paid]: false, [refunded]: true })).toBe('returned');
+    expect(await outcome({ [paid]: false })).toBe('unknown');
+    expect(await outcome({ [paid]: true }, false)).toBe('unknown');
   });
 });

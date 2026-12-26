@@ -20,8 +20,8 @@ const MAX_LIFE = 4_000_000;
 const MAX_U32 = 0xffff_ffff;
 /** Far below the last possible sequence number, so that every link has one. */
 const MAX_BASE = 1n << 62n;
-/** What the reserve is planned with: twice the base reserve of today. */
-const PLANNED_BASE_RESERVE = 10_000_000n;
+/** What Stellar asks accounts to hold per entry since 2019, in stroops. */
+export const BASE_RESERVE = 5_000_000n;
 
 export interface Plan {
   /** The wallet that receives everything (a C-address). */
@@ -60,7 +60,8 @@ export type PlanErrorCode =
   | 'schedule_overflow'
   | 'floor_negative'
   | 'exit_key_malformed'
-  | 'exit_gap_too_short';
+  | 'exit_gap_too_short'
+  | 'exit_gap_too_long';
 
 export class PlanError extends Error {
   constructor(
@@ -76,8 +77,8 @@ export class PlanError extends Error {
  * XLM that stays on an address: enough for the account, its trustlines, two chain
  * signers and a recovery signer, even after the network doubles its base reserve.
  */
-export function floorFor(trustlines: number): bigint {
-  return BigInt(5 + trustlines) * PLANNED_BASE_RESERVE;
+export function floorFor(trustlines: number, baseReserve = BASE_RESERVE): bigint {
+  return BigInt(5 + trustlines) * 2n * baseReserve;
 }
 
 /** The tokens of a plan that need a trustline: all but XLM. */
@@ -94,6 +95,16 @@ export function trustedTokens(plan: Plan, passphrase: string): string[] {
 export function renewalReserve(plan: Plan, passphrase: string, baseReserve: bigint): bigint {
   const entries = 2 + trustedTokens(plan, passphrase).length + 2 + (plan.exit ? 1 : 0);
   return BigInt(entries) * baseReserve;
+}
+
+/**
+ * XLM a delivery has to leave on an account with this many entries, on the day it is
+ * made. The forwarder wants to see a third more than the reserve of an address with a
+ * chain, because the next renewal takes one more entry. Normally `floor` covers this.
+ */
+export function reserveToLeave(plan: Plan, subentries: number, baseReserve: bigint): bigint {
+  const reserve = BigInt(2 + subentries) * baseReserve;
+  return plan.links > 1 ? (reserve * 4n + 2n) / 3n : reserve;
 }
 
 /** Throws if `to` cannot be the wallet of a deposit address. */
@@ -158,6 +169,9 @@ export function validatePlan(plan: Plan, forwarder: string): void {
         'exit_gap_too_short',
         `The recovery key must wait longer than one renewal lasts (${plan.life} ledgers).`,
       );
+    }
+    if (plan.exit.gap > MAX_U32) {
+      throw new PlanError('exit_gap_too_long', `The recovery key can wait ${MAX_U32} ledgers at most.`);
     }
   }
 }

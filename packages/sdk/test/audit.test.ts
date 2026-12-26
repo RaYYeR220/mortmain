@@ -87,7 +87,6 @@ describe('a broken guarantee is always named', () => {
     ['an open offer', 'nothing-attached', (f) => { f.account!.subentries += 1; }],
     ['XLM promised to an offer', 'nothing-attached', (f) => { f.account!.sellingLiabilities = 1n; }],
     ['less XLM than the reserve', 'reserve', (f) => { f.account!.xlm -= 1n; }],
-    ['a plan that keeps no reserve', 'reserve', (f) => { f.plan!.plan.floor = 0n; }],
     ['a frozen trustline', 'trustlines', (f) => { f.trustlines![0]!.authorized = false; }],
     ['a token that would get stuck', 'trustlines', (f) => { f.trustlines!.push({ token: WALLET, code: 'ODD', issuer: RECOVERY, authorized: true, clawback: false }); }],
     ['an endless plan', 'plan-bound', (f) => { f.plan!.plan.links = 4_000_000_000; }],
@@ -202,6 +201,20 @@ describe('things to know that are not failures', () => {
     expect(after((f) => { f.plan!.liveUntil = 20_000; }).warned).toEqual(['storage-ttl']);
     expect(after((f) => { f.tokensLiveUntil = 20_000; }).warned).toEqual(['storage-ttl']);
     expect(after((f) => { f.trustlines![0]!.clawback = true; }).warned).toEqual(['trustlines']);
+  });
+});
+
+describe('the reserve when the network asks for more', () => {
+  /** The reserve check of an address that holds this much while accounts have to keep 2.6 times as much. */
+  const reserve = (xlm: bigint) => {
+    const { verdict, report } = after((f) => { f.baseReserve = 13_000_000n; f.account!.xlm = xlm; });
+    return [verdict, report.checks.find((c) => c.id === 'reserve')!.detail];
+  };
+
+  it('is broken until somebody sends what is missing, and a note afterwards', () => {
+    expect(reserve(60_000_000n)).toEqual(['broken', 'Holds 6 XLM, needs 6.5 XLM. Anyone can send it the rest.']);
+    expect(reserve(64_999_999n)[0]).toBe('broken');
+    expect(reserve(65_000_000n)).toEqual(['warning', expect.stringMatching(/^Needs 6.5 XLM and holds 6.5 XLM\. It was planned with 6 XLM/)]);
   });
 });
 

@@ -1,16 +1,21 @@
 import { Account, Asset, BASE_FEE, Operation, Transaction, TransactionBuilder } from '@stellar/stellar-sdk';
 import type { Chain } from './derive.js';
 import type { Network } from './network.js';
-import { EVERY, LIFE, LINKS, floorFor, type Plan } from './plan.js';
+import { BASE_RESERVE, EVERY, LIFE, LINKS, PlanError, floorFor, type Plan } from './plan.js';
+import { toDecimal } from './units.js';
 
 /** Ledgers the birth transaction has to get in: about 10 minutes. */
 export const BIRTH_WINDOW = 120;
 /** Keeps the chain's sequence numbers above any the account could start with. */
 const BASE_LEAD = 1_000;
+/** The longest permission the network accepts today. Renewals with a longer life fall back to three quarters of it. */
+const LONGEST_TODAY = 3_110_399;
 
 export function newPlan(o: {
   net: Network;
   latestLedger: number;
+  /** What the network asks accounts to hold per entry today, in stroops. */
+  baseReserve?: bigint;
   /** The wallet that receives everything. */
   to: string;
   /** XLM is added if it is missing: anybody can send it, so it has to have a way out. */
@@ -20,22 +25,23 @@ export function newPlan(o: {
 }): Plan {
   const start = o.latestLedger + 1;
   const assets = o.assets.some((a) => a.isNative()) ? o.assets : [...o.assets, Asset.native()];
+  const { every = EVERY, life = LIFE, links = LINKS } = o.schedule ?? {};
+  if (links > 1 && life > LONGEST_TODAY && Math.floor(life / 4) * 3 <= 2 * every) {
+    throw new PlanError('gap_after_one_miss', 'The network cuts a life this long to three quarters, which has to outlive two waits.');
+  }
   const plan: Plan = {
     to: o.to,
     tokens: assets.map((a) => a.contractId(o.net.passphrase)),
     start,
-    every: o.schedule?.every ?? EVERY,
-    life: o.schedule?.life ?? LIFE,
-    links: o.schedule?.links ?? LINKS,
+    every,
+    life,
+    links,
     base: BigInt(start + BASE_LEAD) << 32n,
-    floor: floorFor(assets.filter((a) => !a.isNative()).length),
+    floor: floorFor(assets.filter((a) => !a.isNative()).length, o.baseReserve ?? BASE_RESERVE),
   };
   if (o.exit) plan.exit = o.exit;
   return plan;
 }
-
-export const stroopsToXlm = (stroops: bigint) =>
-  `${stroops / 10_000_000n}.${String(stroops % 10_000_000n).padStart(7, '0')}`;
 
 /**
  * The operations that open an account nobody can control: its only signers are the
@@ -50,7 +56,7 @@ export function keylessOperations(o: {
 }) {
   const source = o.address;
   return [
-    Operation.createAccount({ destination: source, startingBalance: stroopsToXlm(o.balance) }),
+    Operation.createAccount({ destination: source, startingBalance: toDecimal(o.balance) }),
     ...o.assets.filter((a) => !a.isNative()).map((asset) => Operation.changeTrust({ source, asset })),
     Operation.bumpSequence({ source, bumpTo: String(o.base) }),
     ...o.signers.map((tx) => Operation.setOptions({ source, signer: { preAuthTx: tx.hash(), weight: 1 } })),

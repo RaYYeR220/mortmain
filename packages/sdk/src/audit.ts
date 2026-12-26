@@ -1,7 +1,7 @@
 import { Asset, StrKey, scValToNative, xdr } from '@stellar/stellar-sdk';
 import { birthOperations } from './birth.js';
 import type { AccountView, Client } from './client.js';
-import { deriveChain, hashOf, toHex, type Chain } from './derive.js';
+import { deriveChain, hashOf, type Chain } from './derive.js';
 import { bornClean, horizon, readHistory, type History } from './history.js';
 import type { Network } from './network.js';
 import { PlanError, renewalReserve, trustedTokens, type Plan } from './plan.js';
@@ -65,6 +65,8 @@ export interface ChainFacts {
   ledger: number;
   /** What an account has to keep per entry today, in stroops. */
   baseReserve: bigint;
+  /** Ledgers a permission can live at most, a network setting. */
+  longestLife?: number;
   account?: AccountView;
   plan?: { plan: Plan; liveUntil: number };
   /** Wasm hash the forwarder contract runs, hex. */
@@ -177,14 +179,16 @@ export function judge(net: Network, facts: ChainFacts): AuditReport {
   );
 
   const needed = renewalReserve(plan, net.passphrase, facts.baseReserve);
-  const funded = account.xlm >= plan.floor && plan.floor >= needed;
+  const least = plan.floor > needed ? plan.floor : needed;
   check(
     'reserve',
-    'The reserve is safe from deliveries',
-    funded ? 'pass' : 'fail',
-    funded
-      ? `${xlm(plan.floor)} always stay behind. The chain needs ${xlm(needed)}.`
-      : `Holds ${xlm(account.xlm)}, keeps ${xlm(plan.floor)}, needs ${xlm(needed)}.`,
+    'It holds the XLM its renewals need',
+    account.xlm < least ? 'fail' : plan.floor < needed ? 'warn' : 'pass',
+    account.xlm < least
+      ? `Holds ${xlm(account.xlm)}, needs ${xlm(least)}. Anyone can send it the rest.`
+      : plan.floor >= needed
+        ? `${xlm(plan.floor)} always stay behind. The chain needs ${xlm(needed)}.`
+        : `Needs ${xlm(needed)} and holds ${xlm(account.xlm)}. It was planned with ${xlm(plan.floor)}, so it depends on the XLM that was added since.`,
   );
 
   const lines = facts.trustlines;
@@ -269,6 +273,7 @@ export function judge(net: Network, facts: ChainFacts): AuditReport {
       passphrase: net.passphrase,
       birth: assets.every((a) => a !== undefined) ? birthOperations(address, assets as Asset[], plan, chain) : undefined,
       known: new Set(known.map(hashOf)),
+      ...(facts.longestLife && { longestLife: facts.longestLife }),
     });
     check('born-clean', 'Its key was never usable', status, detail);
   }
@@ -325,7 +330,9 @@ export async function readFacts(client: Client, address: string): Promise<ChainF
 
   const tokens = plan.plan.tokens.filter((t) => StrKey.isValidContract(t));
   const { to } = plan.plan;
-  const [shared, tokensLiveUntil, mayHold, allowances, details, past] = await Promise.all([
+  const [forwarderCode, longestLife, shared, tokensLiveUntil, mayHold, allowances, details, past] = await Promise.all([
+    client.codeOf(net.forwarder),
+    client.longestLife(),
     rpc.getLedgerEntries(instanceKey(net.forwarder), codeKey(net.wasmHash)),
     client.contractsLiveUntil(tokens),
     Promise.all(tokens.map((t) => client.mayHold(to, t))),
@@ -334,16 +341,12 @@ export async function readFacts(client: Client, address: string): Promise<ChainF
     readHistory(net, address),
   ]);
 
+  facts.longestLife = longestLife;
   facts.tokensLiveUntil = tokensLiveUntil;
+  if (forwarderCode) facts.forwarderCode = forwarderCode;
   tokens.forEach((t, i) => (facts.walletMayHold[t] = mayHold[i]!));
   if (shared.entries.length === 2) {
     facts.forwarderLiveUntil = Math.min(...shared.entries.map((e) => e.liveUntilLedgerSeq ?? 0));
-  }
-  for (const { val } of shared.entries) {
-    if (val.type !== 'contractData') continue;
-    const instance = (val as xdr.LedgerEntryDataContractData).contractData.val as xdr.ScValContractInstance;
-    const { executable } = instance.instance;
-    if (executable.type === 'contractExecutableWasm') facts.forwarderCode = toHex(executable.wasmHash.toXdr());
   }
   for (const token of tokens) {
     const key = allowanceKey(token, address, net.forwarder).toXdr('hex');

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Networks } from '@stellar/stellar-sdk';
 import { deriveChain, hashOf } from '../src/derive.js';
-import { due, expectedSigners } from '../src/schedule.js';
+import { due, expectedSigners, renewalsLeft } from '../src/schedule.js';
 import { ADDRESS, FORWARDER, RECOVERY, WASM, samplePlan } from './fixtures.js';
 
 const plan = samplePlan({ start: 1_000, every: 10, life: 25, links: 7, exit: { key: RECOVERY, gap: 100 } });
@@ -38,6 +38,13 @@ describe('due', () => {
 
   it('does not waste a fee on an allowance that already ran out', () => {
     expect(at(13, 1_085)).toEqual([]);
+  });
+});
+
+describe('renewalsLeft', () => {
+  it('counts a renewal that is unlocked but was not run yet', () => {
+    const left = (used: number) => renewalsLeft(chain, plan.base + BigInt(used));
+    expect([0, 2, 3, 4, 12, 13, 14].map(left)).toEqual([7, 6, 6, 5, 1, 1, 0]);
   });
 });
 
