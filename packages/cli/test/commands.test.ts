@@ -14,12 +14,13 @@ vi.mock('mortmain-sdk', async (original) => {
     override extendStorage = extendStorage;
     override account = account;
     override boundPlan = boundPlan;
+    override areStellarAssets = areStellarAssets;
     override send = send;
   }
   return { ...real, ...Object.fromEntries(faked.map((name) => [name, vi.fn()])), Client };
 });
-const { extendStorage, account, boundPlan, send } = vi.hoisted(() => ({
-  extendStorage: vi.fn(), account: vi.fn(), boundPlan: vi.fn(), send: vi.fn(),
+const { extendStorage, account, boundPlan, areStellarAssets, send } = vi.hoisted(() => ({
+  extendStorage: vi.fn(), account: vi.fn(), boundPlan: vi.fn(), areStellarAssets: vi.fn(), send: vi.fn(),
 }));
 
 const WALLET = 'CCLCHXWYTSBLVEXNR6Z57Q6WNRHKZVPMGRHLX6E466MAP3HEATHFH42Q';
@@ -61,6 +62,7 @@ beforeEach(() => {
   vi.mocked(sdk.missingReserve).mockResolvedValue(0n);
   extendStorage.mockResolvedValue({ ok: true, hash: '' });
   account.mockResolvedValue({});
+  areStellarAssets.mockResolvedValue(true);
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -112,6 +114,23 @@ describe('new', () => {
     boundPlan.mockResolvedValueOnce({ plan });
     expect(await cli(`resume ${file}`)).toMatchObject({ code: 0, out: expect.stringContaining('Is open') });
     expect(sdk.renew).not.toHaveBeenCalled();
+  });
+
+  it('believes the network, not the file', async () => {
+    opens(failed('timed_out'));
+    await cli(`new --to ${WALLET}`);
+    const [file] = readdirSync('.');
+    boundPlan.mockResolvedValueOnce({ plan });
+    const other = sdk.newPlan({ net, latestLedger: 1_000, to: usdc.contractId(net.passphrase), assets: [usdc] });
+    vi.mocked(sdk.loadChain).mockResolvedValueOnce(sdk.deriveChain({ ...net, address: EXCHANGE, plan: other }));
+    const elsewhere = await cli(`resume ${file}`);
+    expect(elsewhere).toMatchObject({ code: 1, err: expect.stringContaining('not with the plan in') });
+    expect(elsewhere.out).not.toContain('Is open');
+
+    areStellarAssets.mockResolvedValueOnce(false);
+    expect(await cli(`resume ${file}`)).toMatchObject({ code: 1, err: expect.stringContaining('not a built-in Stellar asset') });
+    expect(sdk.renew).not.toHaveBeenCalled();
+    expect(existsSync(file!)).toBe(true);
   });
 });
 

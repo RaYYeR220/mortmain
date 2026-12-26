@@ -178,7 +178,10 @@ async function open(ctx: Context): Promise<number> {
   return ok ? 0 : 1;
 }
 
-/** Runs the first renewal of an address whose opening stopped halfway. */
+/**
+ * Runs the first renewal of an address whose opening stopped halfway. The file may come
+ * from anybody, so what it says counts only if the network says the same.
+ */
 async function finishOpening(ctx: Context, chain: Chain, file: string): Promise<number> {
   const { client, say } = ctx;
   const { address, plan } = chain.input;
@@ -187,6 +190,12 @@ async function finishOpening(ctx: Context, chain: Chain, file: string): Promise<
     say(`${address} was never opened, and nothing was paid for it. Delete ${file} and run "mortmain new" again.`);
     ctx.event({ ok: false, address, state: 'never opened' });
     return 1;
+  }
+  if (bound && (await loadChain(client, address))?.digest !== chain.digest) {
+    throw new Error(`${address} is open, but not with the plan in ${file}. See where it delivers to: mortmain audit ${address}`);
+  }
+  if (!bound && !(await client.areStellarAssets(plan.tokens))) {
+    throw new Error(`${file} lists a token that is not a built-in Stellar asset. Nothing was paid for it.`);
   }
   const done = bound ? [] : await renew(client, chain, await ctx.payer());
   for (const { receipt } of done) say(receiptLine('first renewal', receipt, client.net.name));
