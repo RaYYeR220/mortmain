@@ -9,7 +9,7 @@ import { run } from '../src/commands.js';
 vi.mock('mortmain-sdk', async (original) => {
   const real = await original<typeof sdk>();
   const faked = ['openAddress', 'openCourier', 'checkDestination', 'loadChain', 'renew', 'sweepAll', 'missingReserve',
-    'recover', 'recoveryOpensAt', 'advance', 'courierOutcome'];
+    'recover', 'recoveryOpensAt', 'advance', 'courierOutcome', 'audit'];
   class Client extends real.Client {
     override extendStorage = extendStorage;
     override account = account;
@@ -35,6 +35,7 @@ const courier = sdk.deriveCourier({
   asset: usdc, amount: 50_000_000n, start: 1_000, salt: 7n, memo: { type: 'text', value: '42' },
 });
 const ok = { ok: true, hash: 'ab'.repeat(32), ledger: 9 };
+const audited = (verdict: sdk.AuditReport['verdict']): sdk.AuditReport => ({ address: EXCHANGE, ledger: 1_000, verdict, summary: '', checks: [] });
 const failed = (code: string, more = {}) => ({ ok: false, hash: '', code, ...more });
 
 async function cli(args: string) {
@@ -63,6 +64,7 @@ beforeEach(() => {
   extendStorage.mockResolvedValue({ ok: true, hash: '' });
   account.mockResolvedValue({});
   areStellarAssets.mockResolvedValue(true);
+  vi.mocked(sdk.audit).mockResolvedValue(audited('sound'));
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -131,6 +133,12 @@ describe('new', () => {
     expect(await cli(`resume ${file}`)).toMatchObject({ code: 1, err: expect.stringContaining('not a built-in Stellar asset') });
     expect(sdk.renew).not.toHaveBeenCalled();
     expect(existsSync(file!)).toBe(true);
+
+    boundPlan.mockResolvedValueOnce({ plan });
+    vi.mocked(sdk.audit).mockResolvedValueOnce(audited('broken'));
+    const stolen = await cli(`resume ${file}`);
+    expect(stolen).toMatchObject({ code: 1, out: expect.stringContaining('BROKEN') });
+    expect(stolen.out).not.toContain('Is open');
   });
 });
 

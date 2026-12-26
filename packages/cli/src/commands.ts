@@ -27,6 +27,7 @@ import {
   renew,
   sweepAll,
   toDecimal,
+  type AuditReport,
   type Chain,
   type Courier,
   type CourierInput,
@@ -180,7 +181,7 @@ async function open(ctx: Context): Promise<number> {
 
 /**
  * Runs the first renewal of an address whose opening stopped halfway. The file may come
- * from anybody, so what it says counts only if the network says the same.
+ * from anybody, so the address is called open only after a full audit.
  */
 async function finishOpening(ctx: Context, chain: Chain, file: string): Promise<number> {
   const { client, say } = ctx;
@@ -200,18 +201,29 @@ async function finishOpening(ctx: Context, chain: Chain, file: string): Promise<
   const done = bound ? [] : await renew(client, chain, await ctx.payer());
   for (const { receipt } of done) say(receiptLine('first renewal', receipt, client.net.name));
   const ok = !!bound || (done.length > 0 && done.every(({ receipt }) => receipt.ok));
-  ctx.event({ ok, address, wallet: plan.to, state: ok ? 'open' : 'not ready', receipts: done.map((d) => d.receipt) });
-  if (!ok) return 1;
+  const receipts = done.map((d) => d.receipt);
+  if (!ok) {
+    ctx.event({ ok, address, state: 'not ready', receipts });
+    return 1;
+  }
+  const report = await audit(client, address);
+  const safe = passed(report);
+  ctx.event({ ok: safe, address, wallet: plan.to, state: safe ? 'open' : 'not safe', receipts, audit: report });
+  say('');
+  reportLines(report).forEach(say);
+  if (!safe) return 1;
   rmSync(file);
   say(`\n${address}\nIs open and delivers only to ${plan.to}.`);
   return 0;
 }
 
+const passed = ({ verdict }: AuditReport) => verdict === 'sound' || verdict === 'warning';
+
 async function check(ctx: Context): Promise<number> {
   const report = await audit(ctx.client, classicAddress(ctx));
   reportLines(report).forEach(ctx.say);
   ctx.result(report);
-  return report.verdict === 'sound' || report.verdict === 'warning' ? 0 : 1;
+  return passed(report) ? 0 : 1;
 }
 
 async function derive(ctx: Context): Promise<number> {
