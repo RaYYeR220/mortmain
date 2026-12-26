@@ -32,6 +32,7 @@ import {
   type Courier,
   type CourierInput,
   type CourierState,
+  type Plan,
 } from 'mortmain-sdk';
 import { parseAmount, receiptLine, reportLines, toJson, toJsonLine } from './output.js';
 
@@ -144,6 +145,9 @@ function assetNames(ctx: Context, chain: Chain): (token: string) => string {
   return (token) => known.get(token) ?? (chain.input.plan.tokens.includes(token) ? token : 'unknown token');
 }
 
+/** Never says "only" without naming the key that could change it. */
+const whereTo = ({ to, exit }: Plan) => `delivers only to ${to}${exit ? `, unless the recovery key ${exit.key} takes over after ${exit.gap} ledgers without a renewal` : ''}`;
+
 async function open(ctx: Context): Promise<number> {
   const { client, flags, say } = ctx;
   const to = required(flags.to, '--to');
@@ -168,7 +172,7 @@ async function open(ctx: Context): Promise<number> {
   const names = [...new Set([...assets, Asset.native()].map((a) => (a.isNative() ? 'XLM' : a.code)))].join(', ');
   if (opened.ok) {
     rmSync(file);
-    say(`\n${opened.address}\nAccepts ${names} and delivers only to ${to}.`);
+    say(`\n${opened.address}\nAccepts ${names} and ${whereTo(opened.chain.input.plan)}.`);
   } else {
     say(`\n${opened.address} is not ready. Do not send money to it yet.\nTo finish it, run: mortmain resume ${file}`);
   }
@@ -208,12 +212,12 @@ async function finishOpening(ctx: Context, chain: Chain, file: string): Promise<
   }
   const report = await audit(client, address);
   const safe = passed(report);
-  ctx.event({ ok: safe, address, wallet: plan.to, state: safe ? 'open' : 'not safe', receipts, audit: report });
+  ctx.event({ ok: safe, address, wallet: plan.to, ...(plan.exit && { recoveryKey: plan.exit.key }), state: safe ? 'open' : 'not safe', receipts, audit: report });
   say('');
   reportLines(report).forEach(say);
   if (!safe) return 1;
   rmSync(file);
-  say(`\n${address}\nIs open and delivers only to ${plan.to}.`);
+  say(`\n${address}\nIs open and ${whereTo(plan)}.`);
   return 0;
 }
 

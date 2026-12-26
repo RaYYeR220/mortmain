@@ -107,6 +107,21 @@ describe('new', () => {
     expect([later.code, readdirSync('.')]).toEqual([0, []]);
   });
 
+  it('names the recovery key whenever there is one', async () => {
+    const withKey = sdk.deriveChain({ ...net, address: EXCHANGE, plan: { ...plan, exit: { key: EXCHANGE, gap: 20_000_000 } } });
+    vi.mocked(sdk.openAddress).mockImplementation(async (_, o) => {
+      o.onPlanned?.(withKey);
+      return { ok: false, address: EXCHANGE, chain: withKey, deadKey: PAYER, receipts: [] };
+    });
+    await cli(`new --to ${WALLET}`);
+    const [file] = readdirSync('.');
+    boundPlan.mockResolvedValueOnce({ plan: withKey.input.plan });
+    vi.mocked(sdk.loadChain).mockResolvedValueOnce(withKey);
+    vi.mocked(sdk.audit).mockResolvedValueOnce(audited('warning'));
+    const { code, out } = await cli(`resume ${file}`);
+    expect([code, out]).toEqual([0, expect.stringContaining(`unless the recovery key ${EXCHANGE} takes over after 20000000 ledgers`)]);
+  });
+
   it('says so when the address was never born, or is open already', async () => {
     opens(failed('timed_out'));
     await cli(`new --to ${WALLET}`);
