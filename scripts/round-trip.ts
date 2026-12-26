@@ -2,7 +2,7 @@
 // both directions: money comes in, reaches the wallet, and one dollar goes out again with a
 // memo. Then leaves some USDC on the address and prints its secret key: publishing it is the point.
 //   npx tsx scripts/round-trip.ts testnet
-//   PAYER_SECRET=S... PASSKEY_FILE=key.pem npx tsx scripts/round-trip.ts mainnet 5
+//   PAYER_SECRET=S... PASSKEY_FILE=~/key.pem npx tsx scripts/round-trip.ts mainnet 5
 import { generateKeyPairSync } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -30,7 +30,7 @@ const buy = (destination: string, destAmount: string) => Operation.pathPaymentSt
 
 // Everything that is needed to go on after a failure is written down before it is used.
 const passkey = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-if (PASSKEY_FILE) writeFileSync(PASSKEY_FILE, passkey.privateKey.export({ type: 'pkcs8', format: 'pem' }), { flag: 'wx' });
+if (PASSKEY_FILE) writeFileSync(PASSKEY_FILE, passkey.privateKey.export({ type: 'pkcs8', format: 'pem' }), { flag: 'wx', mode: 0o600 });
 const wallet = await createPasskeyWallet(client, payer, passkey.privateKey);
 done('wallet', wallet.deployed);
 

@@ -9,6 +9,7 @@ test_snapshots/
 proptest-regressions/
 .vercel/
 .env
+*.pem
 .env.*
 !.env.example
 *.log
