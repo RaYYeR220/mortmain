@@ -5,7 +5,7 @@ import { txUrl } from '../ui/links.js';
 const TITLES: Record<StepName, string> = {
   'wallet-created': 'Wallet created',
   born: 'Address opened, its key dead from the start',
-  armed: 'First renewal run by a stranger',
+  armed: 'Forwarder allowed to deliver, to one wallet only',
   withdrawn: 'Exchange paid the address',
   delivered: 'Delivered to the wallet',
   'courier-opened': 'Courier opened, its key dead from the start',
