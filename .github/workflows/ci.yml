@@ -29,6 +29,13 @@ jobs:
           bash scripts/build-wasm.sh
           git diff --exit-code artifacts
 
+  specification:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: A second implementation, written from SPEC.md alone, gets the same hashes
+        run: pipx run uv run packages/sdk/vectors/check.py
+
   typescript:
     runs-on: ubuntu-latest
     strategy:
