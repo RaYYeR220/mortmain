@@ -13,3 +13,5 @@ proptest-regressions/
 !.env.example
 *.log
 .DS_Store
+test-results/
+playwright-report/

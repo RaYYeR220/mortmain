@@ -1,6 +1,5 @@
-import { Asset, Keypair, Operation, type xdr } from '@stellar/stellar-sdk';
+import { Asset, Keypair, Operation } from '@stellar/stellar-sdk';
 import {
-  Client,
   TESTNET,
   advance,
   checkCourier,
@@ -15,6 +14,7 @@ import {
   validateWallet,
 } from 'mortmain-sdk';
 import type { Accounts, Operations } from './journey.js';
+import { buyDollars, client } from './visitor.js';
 import { createWallet, payFromWallet } from './wallet.js';
 
 /** What the test exchange withdraws. */
@@ -22,9 +22,7 @@ export const WITHDRAWAL = '25';
 /** Real couriers wait about an hour before they return money. A visitor should not have to. */
 const SHORT_REFUND = 24;
 
-export const client = new Client(TESTNET);
-
-const assetOf = ({ asset }: Accounts): Asset => parseAsset(TESTNET, asset);
+export const assetOf = ({ asset }: Accounts): Asset => parseAsset(TESTNET, asset);
 const payerOf = ({ payer }: Accounts): Keypair => Keypair.fromSecret(payer);
 
 /** One free account from friendbot opens the two exchanges and buys the first one its dollars. */
@@ -33,20 +31,13 @@ async function makeAccounts(): Promise<Accounts> {
   const [exchange, refusingExchange] = [Keypair.random(), Keypair.random()];
   const open = (account: Keypair, startingBalance: string) =>
     Operation.createAccount({ destination: account.publicKey(), startingBalance });
-  const dollar = usdc(TESTNET);
-  const buyDollars: xdr.Operation[] = [
-    Operation.changeTrust({ asset: dollar, source: exchange.publicKey() }),
-    Operation.pathPaymentStrictReceive({
-      sendAsset: Asset.native(),
-      sendMax: '2000',
-      destination: exchange.publicKey(),
-      destAsset: dollar,
-      destAmount: '100',
-    }),
+  const dollars = [
+    Operation.changeTrust({ asset: usdc(TESTNET), source: exchange.publicKey() }),
+    buyDollars(exchange.publicKey(), '100'),
   ];
   const secrets = { payer: payer.secret(), exchange: exchange.secret(), refusingExchange: refusingExchange.secret() };
   const both = [open(exchange, '200'), open(refusingExchange, '10')];
-  if ((await client.send(payer, [...both, ...buyDollars], [exchange])).ok) return { ...secrets, asset: 'USDC' };
+  if ((await client.send(payer, [...both, ...dollars], [exchange])).ok) return { ...secrets, asset: 'USDC' };
   const plain = await client.send(payer, both);
   if (!plain.ok) throw new Error(`The test exchange could not be opened: ${plain.code}. Try again.`);
   return { ...secrets, asset: 'XLM' };
