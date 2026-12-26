@@ -2,8 +2,24 @@ import type { AuditReport, Receipt, Status } from 'mortmain-sdk';
 
 const MARK: Record<Status, string> = { pass: 'ok  ', warn: 'note', fail: 'FAIL', unknown: '??  ' };
 
-export const toJson = (value: unknown) =>
-  JSON.stringify(value, (_, v: unknown) => (typeof v === 'bigint' ? String(v) : v), 2);
+const plain = (_: string, value: unknown) => (typeof value === 'bigint' ? String(value) : value);
+export const toJson = (value: unknown) => JSON.stringify(value, plain, 2);
+export const toJsonLine = (value: unknown) => JSON.stringify(value, plain);
+
+/** What the codes mean that people actually run into. */
+const MEANING: Record<string, string> = {
+  allowance_error: 'its permission to deliver has run out, renew the address first',
+  balance_frozen: 'the issuer has frozen a balance',
+  trustline_missing: 'an account does not accept this token',
+  invoke_host_function_trapped: 'the contract stopped, normally because too little XLM would stay for the reserve',
+  low_reserve: 'the address holds less XLM than the network now asks for',
+  over_fixed_limits: 'the network now needs more for it than was fixed when the address was opened',
+  storage_expired: 'the forwarder was archived, "mortmain keep --once" brings it back',
+  tx_insufficient_balance: 'the payer has too little XLM',
+  tx_no_account: 'the payer does not exist',
+  tx_too_early: 'its time has not come',
+  timed_out: 'the network did not decide within a minute',
+};
 
 export function reportLines(report: AuditReport): string[] {
   const width = Math.max(0, ...report.checks.map((c) => c.title.length));
@@ -16,13 +32,8 @@ export function reportLines(report: AuditReport): string[] {
 
 export function receiptLine(what: string, receipt: Receipt, network: string): string {
   const link = receipt.ledger ? `  https://stellar.expert/explorer/${network}/tx/${receipt.hash}` : '';
-  return `${receipt.ok ? 'ok  ' : 'FAIL'}  ${what}${receipt.ok ? '' : `: ${receipt.code}`}${link}`;
-}
-
-/** Stroops to a plain decimal, without trailing zeros. */
-export function amountText(stroops: bigint): string {
-  const fraction = String(stroops % 10_000_000n).padStart(7, '0').replace(/0+$/, '');
-  return `${stroops / 10_000_000n}${fraction && `.${fraction}`}`;
+  const meaning = MEANING[receipt.code ?? ''];
+  return `${receipt.ok ? 'ok  ' : 'FAIL'}  ${what}${receipt.ok ? '' : `: ${receipt.code}`}${meaning ? ` (${meaning})` : ''}${link}`;
 }
 
 export function parseAmount(text: string): bigint | undefined {

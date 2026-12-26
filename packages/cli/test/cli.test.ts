@@ -2,8 +2,9 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { toDecimal } from 'mortmain-sdk';
 import { run } from '../src/commands.js';
-import { amountText, parseAmount } from '../src/output.js';
+import { parseAmount } from '../src/output.js';
 
 const WALLET = 'CCLCHXWYTSBLVEXNR6Z57Q6WNRHKZVPMGRHLX6E466MAP3HEATHFH42Q';
 const CLASSIC = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
@@ -58,6 +59,10 @@ describe('wrong usage exits 2 and says why, before touching the network', () => 
     [`send --to ${CLASSIC} --from ${WALLET} --amount 1 --memo a --memo-id 1`, /either --memo or --memo-id/],
     [`send --to ${CLASSIC} --from ${WALLET} --amount 1`, /lose a payment without a memo/],
     [`keep ${CLASSIC} --interval 0`, /whole number above zero/],
+    [`keep ${CLASSIC} --at-least 1,5`, /not an amount/],
+    [`audit ${CLASSIC} --amount 5`, /"audit" has no option --amount/],
+    [`new --to ${WALLET} --exit-gap 5000000`, /--exit-gap needs --exit-key/],
+    [`new --to ${WALLET} --exit-key ${CLASSIC}`, /--exit-gap is missing/],
     [`recover ${CLASSIC}`, /MORTMAIN_RECOVERY/],
   ];
   it.each(cases)('%s', async (args, message) => {
@@ -80,7 +85,7 @@ describe('amounts', () => {
     'reads and prints %s',
     (text, stroops) => {
       expect(parseAmount(text)).toBe(stroops);
-      expect(amountText(stroops)).toBe(text);
+      expect(toDecimal(stroops)).toBe(text);
     },
   );
   it.each(['', '-1', '1,5', '1e3', '.5', '1.', '0x10', '1.00000001'])('refuses "%s"', (text) => {
