@@ -36,7 +36,7 @@ const LANES: Record<string, string> = {
   code: 'The code on the network is the code in this repository',
   trip: 'Exchange to passkey wallet and back',
   receive: 'Money arrives even after every permission ran out',
-  limit: 'The network lowers a limit that old renewals rely on',
+  limit: 'Renewals that live longer than the network allows',
   attack: 'Attacks that have to fail',
   reborn: 'A dishonest creator, and the audit that catches it',
   refund: 'The exchange cannot take the money',
@@ -94,7 +94,7 @@ stellar tx new payment --network testnet --amount 10000000 \\
 error: transaction submission failed: TxBadAuth
 \`\`\`
 
-Then see what the address is: \`npx mortmain audit ${demo.address}\`.`;
+Then see what the address is, in the folder from above: \`npx mortmain audit ${demo.address}\`.`;
 
 const example = `\`\`\`ts\n${read('examples/deposit-address.ts').trimEnd()}\n\`\`\``;
 const fill = (text: string, name: string, content: string) => {

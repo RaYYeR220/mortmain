@@ -14,6 +14,7 @@
 | The reserve of the address is never delivered | Live | lane `receive` |
 | Nobody can run a renewal early or replay an old one | Live | lane `attack` |
 | A bound address cannot be pointed to another wallet | Live | lane `attack` |
+| With too little XLM on the address, neither a renewal nor the recovery key is wasted by us, and we say how much is missing | Private network | lane `reserve` |
 | Renewals survive a lower network limit on lifetimes, down to the lowest one the network's rules allow | Live for the first step, private network for the last, tested for every step | lanes `limit` and `storage`; `a_renewal_picks_the_longest_lifetime_the_network_allows` |
 | Addresses renew without help after the network doubles its account reserve, and no delivery can take what the next renewal needs | Private network | lane `reserve` |
 | Contracts that were archived are restored before anything depends on them | Private network | lane `storage` |
@@ -22,14 +23,15 @@
 | If the exchange cannot take the payment, the money returns to the wallet | Live | lane `refund` |
 | Dust sent to a courier cannot block it | Live | lane `dust` |
 | All 456 renewals follow from public data | Live | lane `rebuild` |
-| Two implementations can agree on every hash | Tested | [`vectors/v1.json`](packages/sdk/vectors/v1.json) |
-| Whatever strangers do and in whatever order, money is on the address or in its wallet | Tested, 256 random sequences | [`invariants.rs`](contracts/forwarder/src/invariants.rs) |
+| [SPEC.md](SPEC.md) is enough to compute every hash without our code | Tested. A second implementation in Python, written from the text alone, matches all three vectors | [`check.py`](packages/sdk/vectors/check.py), [`v1.json`](packages/sdk/vectors/v1.json) |
+| Whatever strangers do and in whatever order, money is on the address or in its wallet, and no delivery takes what the next renewal needs | Tested, 256 random sequences in which the network's reserve changes as well | [`invariants.rs`](contracts/forwarder/src/invariants.rs) |
 | The code on the network was built from this source | Live, plus a build in CI that has to give the same hash | lane `code`; [`ci.yml`](.github/workflows/ci.yml) |
 | 47,770 contracts held 131 million USDC on Stellar | Read on December 25, 2026, 23:02 UTC. Changes daily | [Horizon](https://horizon.stellar.org/assets?asset_code=USDC&asset_issuer=GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN), `num_contracts` and `contracts_amount` |
 | A renewal uses at most 14% of its fixed limits and 4% of its fixed fee | Measured | `npx tsx scripts/check-footprint.ts` |
 
 ## What we do not claim
 
+- **That it is on mainnet.** Everything above is testnet or a private network.
 - **That it works with a particular exchange.** None was involved. The address accepts ordinary payments, which is what exchanges send. An exchange that can only pay by creating a new account, or that blocks unknown addresses, is outside our control.
 - **That it works for 100 years.** The chain is built for that. Nobody can promise what the network will look like. See "Ways to lose a renewal" in [SECURITY.md](SECURITY.md).
 - **That an address needs no help whatever happens.** If the network more than doubles its account reserve and nobody sends the address some XLM before its next renewal, a stranger can end its chain. The last claims of lane `reserve` show it.

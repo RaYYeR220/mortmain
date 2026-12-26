@@ -8,10 +8,12 @@ On December 25, 2026, 47,770 contracts held 131 million USDC on Stellar ([Horizo
 
 Every known way around this has a catch: the address expires, or everybody's money goes through one shared account, or a company keeps a key for each user. Mortmain gives the wallet a `G…` address of its own. It belongs to nobody, it can send money to that one wallet and nowhere else, and any stranger can keep it running.
 
+**What it costs:** 6 XLM that stay on the address for good, and about 1 XLM a year to keep it running. Whoever opens it pays, normally the maker of the wallet. The user pays nothing.
+
 *Mortmain* is an old legal word for property that can never change hands: "dead hand".
 
 <!-- proof -->
-**63 of 63 claims held** in the recorded run (2026-12-25, 94 seconds). [Every claim with its transaction](proof/README.md). On a private network whose rules change, 22 of 22.
+**63 of 63 claims held** in the recorded run (2026-12-26, 95 seconds). [Every claim with its transaction](proof/README.md). On a private network whose rules change, 27 of 27.
 <!-- /proof -->
 
 ## Run it
@@ -42,7 +44,7 @@ stellar tx new payment --network testnet --amount 10000000 \
 error: transaction submission failed: TxBadAuth
 ```
 
-Then see what the address is: `npx mortmain audit GARYWCL7GPCYJCRTDT5QU3PXFE3DYVTT64C2HA77FZN7L65WKV7D7EEW`.
+Then see what the address is, in the folder from above: `npx mortmain audit GARYWCL7GPCYJCRTDT5QU3PXFE3DYVTT64C2HA77FZN7L65WKV7D7EEW`.
 <!-- /demo -->
 
 ## Who it is for
@@ -68,7 +70,9 @@ const payer = await client.throwawayAccount();
 // Your user's smart wallet. It may not be deployed yet; any C-address works.
 const wallet = StrKey.encodeContract(randomBytes(32));
 
-const { address, chain } = await openAddress(client, { to: wallet, assets: [Asset.native()], funder: payer });
+const { ok, address, chain } = await openAddress(client, { to: wallet, assets: [Asset.native()], funder: payer });
+// Until this is true the address cannot deliver. renew(client, chain, payer) tries again.
+if (!ok) throw new Error('Do not use this address yet.');
 console.log(`give this to the exchange  ${address}`);
 console.log(`audit                      ${(await audit(client, address)).verdict}`);
 
@@ -104,7 +108,9 @@ flowchart LR
 2. **It still can do one thing.** An account may name a transaction in advance by its hash and accept it later without a signature. The birth transaction names exactly two: the first renewal and the link after it.
 3. **A renewal** gives the forwarder contract an allowance over the address. Stellar allowances end after 180 days at most, so each link also names the next one. 456 links, one every 80 days, make 100 years.
 4. **Nobody has to store anything.** All 456 links follow from public data on the ledger. Anyone can recompute them, submit the one that is due, and check that nothing else was ever allowed.
-5. **The forwarder** knows one wallet for each address and can never be told another. Anyone may press the button, and usually pays about 0.01 XLM for it. A renewal costs about 0.2 XLM.
+5. **The forwarder** knows one wallet for each address and can never be told another.
+
+**Who presses the buttons?** Normally the maker of the wallet, who runs `mortmain keep G…`. It renews, delivers, and says when something needs attention. But it takes no permission and no trust: if that company is gone tomorrow, the user, a friend or a stranger can run the same command and has the same power, which is none over where the money goes. A delivery usually costs whoever makes it 0.01 XLM, a renewal 0.2 XLM.
 
 The exact construction, enough to write a second implementation from, is in [SPEC.md](SPEC.md).
 
@@ -120,23 +126,27 @@ The exact construction, enough to write a second implementation from, is in [SPE
 
 The last-but-one row is what Stellar's own developers are discussing in [#1763](https://github.com/orgs/stellar/discussions/1763). The goal there: "The wallet gets a permanent deposit address with no key to hold, no expiry, and no exchange change." Mortmain reaches it on Protocol 30 as it is, except that 100 years is not forever.
 
-Their overview of the options names one main concern about such addresses: ["Trust in whoever sets them up"](https://github.com/oceans404/smart-wallet-interop/blob/main/solutions/receive/README.md). That concern is right. A dishonest creator can hide a permission from before the birth, and `npm run prove` carries out that theft for real. `audit` reads the address's whole history and refuses it.
+Their overview of the options names the main concern about such addresses: ["Trust in whoever sets them up; they can't be changed or closed later"](https://github.com/oceans404/smart-wallet-interop/blob/main/solutions/receive/README.md). Both halves are true here as well.
+
+- **Trust.** A dishonest creator can hide a permission from before the birth, and `npm run prove` carries out that theft for real. `audit` reads the address's whole history and refuses it, so nobody has to trust the creator.
+- **No way back.** Nobody can change or close an address, because nobody has power over it. The 6 XLM are gone for good. A wallet that wants a way back can name a recovery key at birth. It works only after a long silence, and every audit shows it.
 
 ## What is real and what is not
 
-- Every claim runs on Stellar testnet with real transactions. Nothing is mocked.
+- **It runs on Stellar testnet. It is not on mainnet yet.** Every claim is shown with real transactions, and nothing is mocked.
 - The dollars are Circle's testnet USDC, bought on the testnet exchange. If none are for sale that day, the proof says so and makes its own token.
 - The wallet in the round trip is an [OpenZeppelin smart account](https://github.com/OpenZeppelin/stellar-contracts), signed for by a passkey. In the proof the passkey is made in software.
 - **The "exchange" is an ordinary testnet account.** No real exchange took part.
-- Missed renewals are shown on a schedule of 4 ledgers instead of 80 days. The rules are the same; only the numbers in the plan differ. Attacks run against the real 100-year schedule.
+- Missed renewals are shown on a schedule of 4 ledgers instead of 80 days. The rules are the same; only the numbers in the plan differ. The four thefts and the early renewal run against the real 100-year schedule.
 
 Every statement with its evidence, and the list of what we do not claim: [CLAIMS.md](CLAIMS.md).
 
 ## Limits
 
-- **The chain is fixed at birth.** A future protocol change could make its later links too expensive or invalid. The margins are wide (at least 7 times the resources and 25 times the fee), and lower limits and a larger reserve are planned for, but this is a margin, not a guarantee. An optional recovery key exists for this case. It is off by default, and every audit shows it.
+- **The chain is fixed at birth.** A future protocol change could make its later links too expensive or invalid. The margins are wide (at least 7 times the resources and 25 times the fee), and lower limits and a larger reserve are planned for, but this is a margin, not a guarantee. The recovery key exists for this case. It is off by default.
 - **Somebody has to press the button.** Missing one renewal changes nothing. After two in a row deliveries pause, and the money waits until anyone catches up.
 - **The reserve stays for good:** 6 XLM for an address that takes USDC. Today's network asks for 2.5. The rest is there because an address with too little cannot renew: it is enough until the network more than doubles what it asks for. After that somebody has to add some.
+- **Opening one takes 16 XLM in hand.** The first renewal has to offer about 10 XLM as its fee. Nearly all of it comes back in the same transaction.
 - **Only tokens chosen at birth** can be received, up to five. XLM is always one of them.
 - **Not audited by a third party.** What we attacked and what can go wrong is in [SECURITY.md](SECURITY.md).
 
@@ -146,11 +156,12 @@ Two things we got wrong first. The first version kept the whole contract in stor
 
 | | |
 |---|---|
-| [`contracts/forwarder`](contracts/forwarder/src/lib.rs) | The contract, about 110 lines of code |
+| [`contracts/forwarder`](contracts/forwarder/src/lib.rs) | The contract, about 170 lines of code with its types |
 | [`packages/sdk`](packages/sdk/src) | Open, audit, renew, deliver, send |
 | [`packages/cli`](packages/cli/src) | `mortmain`, also a Stellar CLI plugin |
+| [`apps/web`](apps/web/src) | The site: the whole trip in a browser, and an audit page for any address |
 | [`prove`](prove/lanes.ts) | The live proof, and [the one with changed rules](prove/future.ts) |
-| [`SPEC.md`](SPEC.md), [`vectors`](packages/sdk/vectors/v1.json) | The construction, with test vectors |
+| [`SPEC.md`](SPEC.md), [`vectors`](packages/sdk/vectors/v1.json) | The construction, with test vectors and [a second implementation](packages/sdk/vectors/check.py) |
 
 Tests, builds and the rules of the code are in [AGENTS.md](AGENTS.md). Everything here was written for Stellar Hacks: Full Orbit, starting on 25 December 2026.
 

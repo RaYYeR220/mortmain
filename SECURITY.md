@@ -1,6 +1,6 @@
 # Security
 
-Not audited by a third party. The contract is about 110 lines of code; please read it.
+Not audited by a third party. The contract is about 170 lines of code with its types; please read it.
 
 To report a problem, open a private security advisory on this repository.
 
@@ -11,7 +11,7 @@ To report a problem, open a private security advisory on this repository.
 | Holder of the address's key | nothing | pay, change signers, approve anybody, merge |
 | Any stranger | deliver, renew, extend storage, all at their own cost | choose where money goes, make the address pay a fee, run a link early |
 | The creator, after birth | the same as any stranger | the same as any stranger |
-| The funder of a courier | get the reserve back | touch the money, except XLM sent above the ordered amount if the plain client flow is bypassed |
+| The funder of a courier | get the reserve back, and up to 2.5 XLM if more XLM than ordered was sent | touch the ordered amount, or any other token |
 | The forwarder | move money of an armed address to the wallet in its plan | anything else; it has no admin and cannot be upgraded |
 | The issuer of a token | freeze or claw back, if the asset allows it | |
 | Holder of the recovery key, if one was set up | take over after `gap` ledgers without activity | act before that |
@@ -43,12 +43,17 @@ The audit needs a history server that goes back far enough. When it cannot see t
 
 Plans are written by strangers. The SDK only runs plans whose tokens are built-in Stellar assets, refuses a delivery that asks for the payer's signature, and refuses to pay more than 5 XLM for one.
 
+**Dust can cost you money.** Sending an address a speck of dust costs almost nothing, delivering it costs 0.01 XLM. At one round a minute that would be about 15 XLM a day. So `mortmain keep` leaves amounts below 0.01 of a token alone; `--at-least` changes that. They wait on the address and go along with the next larger payment.
+
+Keep about 10 XLM free on the account that pays. A renewal has to offer that much as its fee, and gets nearly all of it back.
+
 ## Ways to lose a renewal
 
 A renewal that fails on the network is used up. Strangers may submit renewals, so they can also submit one at a moment when it has to fail. We looked for such moments:
 
 - **The network raises the reserve of accounts.** An address keeps 6 XLM (with one token), enough until the reserve more than doubles. No delivery can take it below what the next renewal needs. If the reserve ever rises further, somebody has to send the address some XLM before its next renewal opens. The audit reports it, and the keeper says how much. **If nobody does, a stranger can end the chain.** `npm run prove:future` shows both.
-- **A contract the renewal reads was archived**, because nobody used it for 173 days. Renewals and deliveries push that date out, and the SDK restores contracts before it renews. An address that nobody touches for that long can lose one link; the next one works 80 days later.
+- **Something the renewal reads was archived.** The record of the address and its tokens stay in storage for 173 days, and every renewal pushes that date out. The forwarder and its code are shared by all addresses, and renewals do not extend them. Deliveries do, by one day of code at a time, and `mortmain keep` does it fully. If all of that stops for months, the code is archived for every address at once. The SDK restores what is missing before it renews, but a stranger who submits a due renewal at that moment wastes it. The next link works 80 days later.
+- **The recovery key is used while the address holds too little XLM.** The network would use the attempt up, and nothing could leave the address again. The SDK checks the reserve first and does not send it.
 - **The network limits how long permissions live.** Every renewal is signed for four lifetimes and takes the longest one allowed that day. The shortest is below the lowest limit the network's own rules permit.
 - **Renewals cost more.** Fees and limits were fixed at birth, with room to spare: 25 to 45 times today's fee, 17 times the instructions, 7 times the bytes written (`scripts/check-footprint.ts` measures it). Before it submits anything the SDK compares a dry run with these limits.
 
@@ -60,6 +65,6 @@ A renewal that fails on the network is used up. Strangers may submit renewals, s
 - **Ledger speed.** The schedule counts ledgers. If they take one second instead of five, 100 years become 20. A chain can be up to 3,000 links long; choose more of them if that worries you.
 - **Payments the address cannot take.** Tokens without a trustline are rejected by the network and stay with the sender. Claimable balances sent to the address cannot be claimed by anyone.
 - **Issuers.** The issuer of a token can freeze or claw back what is on the address if the asset allows it, as with any account, and can refuse the wallet. The audit asks each token whether the wallet may hold it, but that can change later. Validators can freeze ledger entries by vote ([CAP-77](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0077.md)), these included.
-- **A refund that nobody runs.** The refund of a courier opens after an hour and works for about 173 days. After that the money is stuck. `mortmain send` and the site run it by themselves; `mortmain resume` does it later.
+- **A refund that nobody runs.** The refund of a courier opens after an hour and works for about 173 days. After that the money is stuck. `mortmain send` and the site run it as long as they are open; `mortmain resume` does it later.
 - **Old and busy addresses.** Public history servers forget after about a year on mainnet. For an older address with more than 2,000 transactions since then, the audit stops reading and says `unverified`, never `sound`.
 - **The reserve** (6 XLM with one token) stays on the address for good.

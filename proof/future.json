@@ -1,9 +1,9 @@
 {
   "network": "private",
   "wasmHash": "5b3771771abc853f1721924e6a99b27db6d58a1232e08806b39563fe73458400",
-  "date": "2026-12-25T23:58:17.823Z",
-  "seconds": 168,
-  "passed": 22,
+  "date": "2026-12-26T00:56:05.899Z",
+  "seconds": 180,
+  "passed": 27,
   "missed": 0,
   "notes": [
     "A made-up TESTUSD stands in for USDC: there is none on a private network."
@@ -26,8 +26,8 @@
     {
       "lane": "storage",
       "claim": "the first renewal took the shortest of its four lifetimes",
-      "expected": "750070",
-      "got": "750070",
+      "expected": "750069",
+      "got": "750069",
       "ok": true
     },
     {
@@ -60,7 +60,7 @@
     },
     {
       "lane": "reserve",
-      "claim": "three addresses opened, each with 6 XLM",
+      "claim": "four addresses opened, each with 6 XLM",
       "expected": "true",
       "got": "true",
       "ok": true
@@ -151,6 +151,13 @@
     },
     {
       "lane": "reserve",
+      "claim": "and the audit goes back to a note",
+      "expected": "warn",
+      "got": "warn",
+      "ok": true
+    },
+    {
+      "lane": "reserve",
       "claim": "(known limit) a stranger wastes the renewal of the third, which nobody helped",
       "expected": "set_options_low_reserve",
       "got": "set_options_low_reserve",
@@ -161,6 +168,34 @@
       "claim": "the audit says so",
       "expected": "broken",
       "got": "broken",
+      "ok": true
+    },
+    {
+      "lane": "reserve",
+      "claim": "a recovery key with too little XLM would lock the address, so it is not used",
+      "expected": "low_reserve",
+      "got": "low_reserve",
+      "ok": true
+    },
+    {
+      "lane": "reserve",
+      "claim": "with the missing XLM it takes over",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true
+    },
+    {
+      "lane": "reserve",
+      "claim": "a courier opened before all this still returns its XLM, all but the larger reserve",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true
+    },
+    {
+      "lane": "reserve",
+      "claim": "new addresses plan with the new reserve",
+      "expected": "15.6",
+      "got": "15.6",
       "ok": true
     }
   ]

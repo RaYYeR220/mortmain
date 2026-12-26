@@ -36,12 +36,13 @@ Rules an implementation has to enforce before it builds anything:
 - `links == 1`, or `life > 2 * every`. A renewal that never happens must not leave a gap.
 - `life <= 4,000,000`. With a much longer one an address could work now and then accept no renewal for years.
 - `start + links * every + life` fits into u32.
+- When a plan is made with more than one link and a `life` above 3,110,399, the longest the network accepts today, then also `3 * floor(life / 4) > 2 * every`. Until the network allows more, that shorter lifetime of section 3 is the one that counts.
 - `0 < base < 2^62`, `floor >= 0`.
 - With an exit: `exit.key` is a valid public key and `exit.gap > life`.
 
 When a plan is made, XLM is added to `tokens` if it is missing. Anybody can send XLM to a classic account, so it needs a way out. A plan without it is valid, and the audit warns about it.
 
-Defaults: `every` = 1,382,400 (80 days at 5 seconds), `life` = 3,000,000 (about 173 days), `links` = 456 (100 years), `floor` = (5 + trustlines) × 10,000,000. The reserve a renewal needs is (4 + trustlines + 1 with an exit) × the network's base reserve, which is 5,000,000 today. So the default still holds after the network doubles it.
+Defaults: `every` = 1,382,400 (80 days at 5 seconds), `life` = 3,000,000 (about 173 days), `links` = 456 (100 years), `floor` = (5 + trustlines) × twice the network's base reserve on the day of birth, which is 5,000,000 today. The reserve a renewal needs is (4 + trustlines + 1 with an exit) × the base reserve. So the default still holds after the network doubles it.
 
 ## 3. Chain
 
@@ -115,13 +116,15 @@ Allowances of links in between are skipped.
 
 A link that fails is used up, and a `signerTx` that fails ends the chain. So before submitting anything:
 
-- restore whatever the renewal reads and is archived: the forwarder's instance and code, the token instances, the plan entry;
+- restore whatever the renewal reads and is archived, and extend what could be archived within the hour: the forwarder's instance and code, the token instances, the plan entry;
 - check that the address holds the reserve of section 2 at the base reserve of that day. The simulation of an RPC server assumes 0.5 XLM and does not notice;
-- simulate `armTx(n)` and compare its fee, instructions and footprint with the fixed ones.
+- simulate `armTx(n)` and compare its fee, instructions, bytes read and written, and footprint with the fixed ones. An entry it would write has to be in the read-write part.
 
 `forwarder.sweep(address, token, leave)` moves the balance to `plan.to`, except for `leave`, normally 0. For XLM at least `floor` always stays. Anyone may call it.
 
-When XLM is delivered from a chain with more than one link, `sweep` also moves a quarter of what stays, rounded up, from the address to itself. That has no effect, except that the network refuses it unless the other three quarters cover the reserve of that day. The next renewal adds one entry to at least three existing ones, so this proves that enough stays for it. If the reserve ever outgrows `floor`, `leave` has to be at least 4/3 of the current reserve.
+When XLM is delivered from a chain with more than one link, `sweep` also moves a quarter of what stays, rounded up, from the address to itself. That has no effect, except that the network refuses it unless the other three quarters cover the reserve of that day. The next renewal adds one entry to at least three existing ones, so this proves that enough stays for it. So whenever `floor` is below 4/3 of what the account has to keep that day, (2 + its sub-entries) × the base reserve, `leave` has to be at least those 4/3, or the delivery fails.
+
+The same check of the reserve belongs before `exitTx`: with too little XLM it is used up and the address is locked for good.
 
 **Storage.** `arm` extends the plan entry and the token instances, `sweep` the plan entry and the forwarder's instance, each to 3,000,000 ledgers once 518,400 of them are gone. The code of the forwarder is shared by all addresses and costs far more, so each `sweep` pays for one day of it at most. Anyone can extend any of this with `ExtendFootprintTTL`.
 
@@ -136,7 +139,7 @@ An address is sound only if all of this holds. Every item is checked against the
 | `plan-bound` | the stored plan passes the rules of section 2 |
 | `signers-derived` | the account's signers are exactly the ones the chain leaves at its current sequence number, each with weight 1, and there is at least one |
 | `nothing-attached` | no sponsored or sponsoring entries, no selling liabilities, and as many sub-entries as signers plus trustlines |
-| `reserve` | balance >= `floor` >= the reserve of section 2, at the base reserve of that day |
+| `reserve` | balance >= `floor`, and balance >= the reserve of section 2 at the base reserve of that day. A warning if `floor` alone would no longer cover that reserve |
 | `trustlines` | every classic token has an authorised trustline, there are no others, and each token's contract says the wallet is authorised to hold it. Warnings: clawback, and a plan that does not list XLM |
 | `allowance-live` | every allowance is alive; a warning if it ran out and can be renewed, a failure if no link is left |
 | `time-left` | at least one renewal is left; a warning if the last one ends within a year |
@@ -148,13 +151,13 @@ An address is sound only if all of this holds. Every item is checked against the
 
 - The first transaction that creates the account must have exactly the operations of section 4.
 - Any earlier transaction in which the address (also under a muxed `M...` name) is a source fails the check, unless it is one of the chain's own. Transactions that merely mention it do not matter.
-- The history must reach the start of the network, or go back further than an allowance can live (3,110,400 ledgers). Otherwise the result is "unknown", never "pass". The reference reads at most 2,000 transactions, oldest first, and says "unknown" if that was not enough.
+- The history must reach the start of the network, or go back further than an allowance can live (3,110,400 ledgers, or more if the network allows more by then). Otherwise the result is "unknown", never "pass". The reference reads at most 2,000 transactions, oldest first, and says "unknown" if that was not enough.
 
 Signers after `u = sequence - base` steps, with `k = max(0, floor((u - 1) / 2))`: `hash(armTx(k))` unless `u == 2k + 2`; `hash(signerTx(k + 1))` if it exists; `hash(exitTx)` if it exists.
 
 ## 7. Courier
 
-A courier is a one-shot account that carries one payment from a wallet to a classic account. It is born like an address (section 4) with the exact reserve as its balance, `base = (start + 6) << 32`, valid until ledger `start + 6`. Its signers are added in the order of this table.
+A courier is a one-shot account that carries one payment from a wallet to a classic account. It is born like an address (section 4) with the exact reserve of that day as its balance, `base = (start + 6) << 32`, valid until ledger `start + 6`. Its signers are added in the order of this table.
 
 | Transaction | Sequence | Opens at | Operations |
 |---|---|---|---|
@@ -167,7 +170,8 @@ A courier is a one-shot account that carries one payment from a wallet to a clas
 - Defaults: `refundAfter` 720 (an hour), `closeAfter` 2,880 (four hours). `refundAfter` is 8 to 518,400.
 - `close` has `minSeqNum = base + 3`, so it is invalid until `refund` was submitted, and carries the salt as a numeric memo. It also becomes valid if `refund` failed, but while money is there the trustline cannot be removed, so nothing is lost by it.
 - `close` does not exist for XLM, because a merge would hand money that is still there to the funder.
-- The plan of `refund`: `to` = the wallet, `tokens` = the one token, `start` = the ledger `refund` opens at, `every` 0, `links` 1, `life` 3,000,000, `base` as above, `floor` = the exact reserve, (2 + trustlines + signers) × 5,000,000, no exit.
+- `deliver` merges whatever XLM is left into the funder. If an XLM courier holds more than twice its reserve above the ordered amount, submit `payOnly` instead, and the rest goes back with `refund`. A smaller excess goes to the funder.
+- The plan of `refund`: `to` = the wallet, `tokens` = the one token, `start` = the ledger `refund` opens at, `every` 0, `links` 1, `life` 3,000,000, `base` as above, `floor` = the exact reserve, (2 + trustlines + signers) × the base reserve on the day it was opened, no exit.
 - The refund works from `start + refundAfter` for about 173 days, the longest a renewal can be signed for. After that the money can no longer be moved.
 - There is only one `refund`. Before a wallet pays a courier it checks that the history starts with exactly this birth, that the forwarder has no plan on record for the account (it could have one from an earlier life), that a simulated `refund` works, and that the forwarder, its code and the token stay in storage for a week after the refund opens.
 - An account can only be merged when its sequence number is below `ledger << 32`. That is why `deliver` opens after ledger `start + 6`.

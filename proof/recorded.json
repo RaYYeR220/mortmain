@@ -2,8 +2,8 @@
   "network": "testnet",
   "forwarder": "CBTTS5ZFEEO4PLICYAAV7DZTTTBR5GWE7EKAEAI7MYL6RBMX3RPBFABS",
   "wasmHash": "5b3771771abc853f1721924e6a99b27db6d58a1232e08806b39563fe73458400",
-  "date": "2026-12-25T23:57:05.662Z",
-  "seconds": 94,
+  "date": "2026-12-26T00:54:40.885Z",
+  "seconds": 95,
   "passed": 63,
   "missed": 0,
   "notes": [],
@@ -17,9 +17,9 @@
     },
     {
       "lane": "code",
-      "claim": "the network runs that code",
-      "expected": "1",
-      "got": "1",
+      "claim": "the forwarder on the network runs that code",
+      "expected": "5b3771771abc853f1721924e6a99b27db6d58a1232e08806b39563fe73458400",
+      "got": "5b3771771abc853f1721924e6a99b27db6d58a1232e08806b39563fe73458400",
       "ok": true
     },
     {
@@ -35,7 +35,7 @@
       "expected": "ok",
       "got": "ok",
       "ok": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/2ef30174332fecbca245635cc41eb1d8c742d8441ac601ce81f0c69c748f3d4c"
+      "tx": "https://stellar.expert/explorer/testnet/tx/711bfc8044e03ba3ed2e82a9018fbd38589bde1a1804f667cbc0fd5b5f61db84"
     },
     {
       "lane": "recover",
@@ -43,13 +43,37 @@
       "expected": "ok",
       "got": "ok",
       "ok": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/574cdd3df9e527a1b7753456828cd0c8103f5b7f90effd000c9ef4c2fac46f37"
+      "tx": "https://stellar.expert/explorer/testnet/tx/f1db4784d4bbea35a0203c0ad3fe3d60344c359557d492761aab08d9c0a75c77"
+    },
+    {
+      "lane": "receive",
+      "claim": "address opened, key dead from the start",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true,
+      "tx": "https://stellar.expert/explorer/testnet/tx/90a72d395ef40c58d94c1942519642873baef58f5ac2a23cc7d4c7bae64694fe"
+    },
+    {
+      "lane": "attack",
+      "claim": "address opened for 100 years",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true,
+      "tx": "https://stellar.expert/explorer/testnet/tx/cead22611b41adb20e571d7fc2089f27fb39b7cdc1f8cc64632405f383e9be04"
+    },
+    {
+      "lane": "limit",
+      "claim": "address opened with renewals 200 days long, 180 are allowed",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true,
+      "tx": "https://stellar.expert/explorer/testnet/tx/e2e7b2d793bb6649397b5a73efae231bfe25465f114efe1db8983ef393805534"
     },
     {
       "lane": "rebuild",
       "claim": "456 renewals recomputed from on-chain data alone",
-      "expected": "a469ee94924baee1de2a7ebb4c5d55813b55dc8042701fd4d1cb2dbc4a9ee881",
-      "got": "a469ee94924baee1de2a7ebb4c5d55813b55dc8042701fd4d1cb2dbc4a9ee881",
+      "expected": "c5a66c11566148128e3d509eadd07107dfe7be83f3e8b913a0c4f93015a8f4f3",
+      "got": "c5a66c11566148128e3d509eadd07107dfe7be83f3e8b913a0c4f93015a8f4f3",
       "ok": true
     },
     {
@@ -60,49 +84,17 @@
       "ok": true
     },
     {
+      "lane": "limit",
+      "claim": "the first renewal took its next shorter lifetime",
+      "expected": "9069548",
+      "got": "9069548",
+      "ok": true
+    },
+    {
       "lane": "recover",
       "claim": "use the key while the address is in service",
       "expected": "tx_bad_min_seq_age_or_gap",
       "got": "tx_bad_min_seq_age_or_gap",
-      "ok": true
-    },
-    {
-      "lane": "attack",
-      "claim": "address opened for 100 years",
-      "expected": "ok",
-      "got": "ok",
-      "ok": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/1ef2fa5647a5ac0b09ea37cf8a637d2630ad83e5ef9a47f66967b4c1cadca378"
-    },
-    {
-      "lane": "limit",
-      "claim": "address opened with renewals 200 days long, 180 are allowed",
-      "expected": "ok",
-      "got": "ok",
-      "ok": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/9ae5723649cc491bc895633cc266d10189738fbdafc98902ec7c2733382bed22"
-    },
-    {
-      "lane": "trip",
-      "claim": "deposit address opened for it",
-      "expected": "ok",
-      "got": "ok",
-      "ok": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/31882b4c7ca0da3f674a8f70379903659c0289c661c0831dc569859372c6448b"
-    },
-    {
-      "lane": "receive",
-      "claim": "address opened, key dead from the start",
-      "expected": "ok",
-      "got": "ok",
-      "ok": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/8b71b5306c928e4158cf8c59899fa21adfdefed03661a5ca8b7d08915271ad4b"
-    },
-    {
-      "lane": "limit",
-      "claim": "the first renewal took its next shorter lifetime",
-      "expected": "9068857",
-      "got": "9068857",
       "ok": true
     },
     {
@@ -111,15 +103,7 @@
       "expected": "ok",
       "got": "ok",
       "ok": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/afd37cb8e40afcec3ffe1e920e6588699bfd788a492106541c329fdf3981e783"
-    },
-    {
-      "lane": "trip",
-      "claim": "exchange withdraws to the deposit address",
-      "expected": "ok",
-      "got": "ok",
-      "ok": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/2fd46f087577471ad13100b27bb7add69669232143e959d5d9dddcf9cbc33d07"
+      "tx": "https://stellar.expert/explorer/testnet/tx/c7fac763e7ebea05b883492b38d6c6f8d1999aa21957b2c3765f2c59242a5fee"
     },
     {
       "lane": "receive",
@@ -127,7 +111,15 @@
       "expected": "ok",
       "got": "ok",
       "ok": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/9fe4f77659ea7b8998a090a04c47f1fb04579c8df7c127b933ffe013cb0c6bdb"
+      "tx": "https://stellar.expert/explorer/testnet/tx/4ebeccf88c795af2ef86dcb61710b134bd85314b8d21c7f1da3bf21a588624bd"
+    },
+    {
+      "lane": "trip",
+      "claim": "deposit address opened for it",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true,
+      "tx": "https://stellar.expert/explorer/testnet/tx/d3445db6160b69a4d3f9423e9c192ccf5f03bef6755f8cb3221b4e86fd501d4a"
     },
     {
       "lane": "attack",
@@ -172,12 +164,12 @@
       "ok": true
     },
     {
-      "lane": "attack",
-      "claim": "(control) an account can bind itself once",
+      "lane": "trip",
+      "claim": "exchange withdraws to the deposit address",
       "expected": "ok",
       "got": "ok",
       "ok": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/d918b0a7b49c245a165fbc14ea4a93f6bcf2e263d92b822b3c07188baeebae18"
+      "tx": "https://stellar.expert/explorer/testnet/tx/cffab0398fd40e6f44afa19122a74c0283b75177ef84386e6d6f722dd49014d7"
     },
     {
       "lane": "receive",
@@ -185,14 +177,15 @@
       "expected": "ok",
       "got": "ok",
       "ok": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/19d5708d954b0b8e47f7247c6f916c44284024ea7da3beab59d01d33ca7b1874"
+      "tx": "https://stellar.expert/explorer/testnet/tx/8d1059982d198e0f15af9eae77a11662367f747fca498c4183c1525bd195e98d"
     },
     {
-      "lane": "attack",
-      "claim": "point a bound account to another wallet",
-      "expected": "plan_mismatch",
-      "got": "plan_mismatch",
-      "ok": true
+      "lane": "limit",
+      "claim": "delivered",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true,
+      "tx": "https://stellar.expert/explorer/testnet/tx/9ae3135301b3572a273f1ac72eade4424a2a0bebf08f2c13eb361ee76e7b8f1d"
     },
     {
       "lane": "receive",
@@ -202,20 +195,19 @@
       "ok": true
     },
     {
-      "lane": "trip",
-      "claim": "stranger delivers it",
-      "expected": "ok",
-      "got": "ok",
-      "ok": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/1bd01326be9fd59e99bbdf9a55b61ad4d691ce824aa5b25e6c3890dc702b1bf3"
+      "lane": "limit",
+      "claim": "wallet holds",
+      "expected": "5",
+      "got": "5",
+      "ok": true
     },
     {
-      "lane": "limit",
-      "claim": "delivered",
+      "lane": "attack",
+      "claim": "(control) an account can bind itself once",
       "expected": "ok",
       "got": "ok",
       "ok": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/b21206006c41cd5911d6513afc87e894629577db798baf1cbbf626a6993e24e8"
+      "tx": "https://stellar.expert/explorer/testnet/tx/68b983ce7f04ed957b48c32f2a81a4a61839dc3e6632ea2970b2c61f9db65c1f"
     },
     {
       "lane": "receive",
@@ -225,19 +217,18 @@
       "ok": true
     },
     {
-      "lane": "trip",
-      "claim": "passkey wallet holds",
-      "expected": "5",
-      "got": "5",
+      "lane": "limit",
+      "claim": "a renewal that cannot work is caught before it is spent",
+      "expected": "allowance_error",
+      "got": "allowance_error",
       "ok": true
     },
     {
-      "lane": "trip",
-      "claim": "courier opened, key dead from the start",
-      "expected": "ok",
-      "got": "ok",
-      "ok": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/e2aad6178427667dc85962fb43b94229c058319d9ac4282b4c4410729857ee7b"
+      "lane": "attack",
+      "claim": "point a bound account to another wallet",
+      "expected": "plan_mismatch",
+      "got": "plan_mismatch",
+      "ok": true
     },
     {
       "lane": "attack",
@@ -247,31 +238,10 @@
       "ok": true
     },
     {
-      "lane": "limit",
-      "claim": "wallet holds",
-      "expected": "5",
-      "got": "5",
-      "ok": true
-    },
-    {
       "lane": "attack",
       "claim": "money is still there",
       "expected": "5",
       "got": "5",
-      "ok": true
-    },
-    {
-      "lane": "limit",
-      "claim": "a renewal that cannot work is caught before it is spent",
-      "expected": "contract_error_9",
-      "got": "contract_error_9",
-      "ok": true
-    },
-    {
-      "lane": "trip",
-      "claim": "the wallet checks the courier before paying it",
-      "expected": "pass",
-      "got": "pass",
       "ok": true
     },
     {
@@ -289,12 +259,34 @@
       "ok": true
     },
     {
-      "lane": "reborn",
-      "claim": "(known attack) a dishonest creator can steal like this",
+      "lane": "trip",
+      "claim": "stranger delivers it",
       "expected": "ok",
       "got": "ok",
       "ok": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/7345bd8032d4df38d0c88706f15f4f7ae8a445f2d5f87c78e56a1fa61295fd07"
+      "tx": "https://stellar.expert/explorer/testnet/tx/77e78074ba45bed4d97531fb585c2f90e4f676153bc9afbf11e3818adfe010d2"
+    },
+    {
+      "lane": "trip",
+      "claim": "passkey wallet holds",
+      "expected": "5",
+      "got": "5",
+      "ok": true
+    },
+    {
+      "lane": "trip",
+      "claim": "courier opened, key dead from the start",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true,
+      "tx": "https://stellar.expert/explorer/testnet/tx/646ce8b340ae432491ec9c8c3ce88be66c109b48bda23687116d58ac7b6f4304"
+    },
+    {
+      "lane": "trip",
+      "claim": "the wallet checks the courier before paying it",
+      "expected": "pass",
+      "got": "pass",
+      "ok": true
     },
     {
       "lane": "trip",
@@ -302,7 +294,15 @@
       "expected": "ok",
       "got": "ok",
       "ok": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/bef1b8b9563d2c5dd441237f761cc1a02c93cb2733db82873de2d81933c6c9ad"
+      "tx": "https://stellar.expert/explorer/testnet/tx/47839e35323426f08b6cf2f529abefc9aed519700d7455b613e7fc51c7ed1e2d"
+    },
+    {
+      "lane": "reborn",
+      "claim": "(known attack) a dishonest creator can steal like this",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true,
+      "tx": "https://stellar.expert/explorer/testnet/tx/96321e3ac8dc35b0d5ded682a52cb72a3c493a1a2614662c52680fa408eea3ed"
     },
     {
       "lane": "reborn",
@@ -324,7 +324,7 @@
       "expected": "payment_no_trust",
       "got": "payment_no_trust",
       "ok": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/80ffeee4f36d668daab5b466b4af348cca9ccf4c643da962f3c97592b9fb283c"
+      "tx": "https://stellar.expert/explorer/testnet/tx/6ec0a4e81dabf016d94a012c1cfba10c2172ea0ff04bea152310feae12fca5f2"
     },
     {
       "lane": "dust",
@@ -332,7 +332,7 @@
       "expected": "ok",
       "got": "ok",
       "ok": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/0b3bb25bdb1a258e29d431025a4ec3bec5464becc3486af533ddff104adaf404"
+      "tx": "https://stellar.expert/explorer/testnet/tx/e3c3bfc1511aaa04baf5c4383888ad7525ea0e0092252ccb3c3f2e842a938c4a"
     },
     {
       "lane": "trip",
@@ -340,7 +340,7 @@
       "expected": "ok",
       "got": "ok",
       "ok": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/02a350fcbf721e7be65ee8f93a7a5c6142c9a400b0a870c409ce3ddcadc9f4cc"
+      "tx": "https://stellar.expert/explorer/testnet/tx/8c7cd865b6b7029a7b13cf7ac1c87326adbb0eafb621cb6b01c77d192dd8bc1a"
     },
     {
       "lane": "trip",
@@ -369,11 +369,26 @@
       "expected": "ok",
       "got": "ok",
       "ok": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/69a2bde3f7c87919336f0de0d0fde1662d5b553f6d16bbfb789ae7ad0a8d1f96"
+      "tx": "https://stellar.expert/explorer/testnet/tx/842c9856e4aa069f4cd6184c509464f47870ea5846307d9ca97efb5c405652a0"
+    },
+    {
+      "lane": "receive",
+      "claim": "exchange pays again after the permission ran out",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true,
+      "tx": "https://stellar.expert/explorer/testnet/tx/682aa156c03376813b8d45f19dac53960441416919baba9fc4b4cafcd2a9b48b"
     },
     {
       "lane": "refund",
       "claim": "wallet holds",
+      "expected": "5",
+      "got": "5",
+      "ok": true
+    },
+    {
+      "lane": "receive",
+      "claim": "money waits on the address",
       "expected": "5",
       "got": "5",
       "ok": true
@@ -386,27 +401,12 @@
       "ok": true
     },
     {
-      "lane": "receive",
-      "claim": "exchange pays again after the permission ran out",
-      "expected": "ok",
-      "got": "ok",
-      "ok": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/1250550043027f05efee70b81a18a12a3ed564d2f89d6a67934aecccd3bdec9c"
-    },
-    {
-      "lane": "receive",
-      "claim": "money waits on the address",
-      "expected": "5",
-      "got": "5",
-      "ok": true
-    },
-    {
       "lane": "dust",
       "claim": "refund clears the dust",
       "expected": "ok",
       "got": "ok",
       "ok": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/03830cf49e711523b8222f5d0dbfa9376bdbbb1e2364c2fe6151f03b76c244d6"
+      "tx": "https://stellar.expert/explorer/testnet/tx/47e038a7175aff48ae6ec03358ffae8250c88322520b23fb73724002530ba7fa"
     },
     {
       "lane": "recover",
@@ -414,15 +414,7 @@
       "expected": "ok",
       "got": "ok",
       "ok": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/11673ff4a5d00e40f14ba4ca74ec6e2886af6039d97469c96b81c542ab606bcd"
-    },
-    {
-      "lane": "recover",
-      "claim": "and can move the money",
-      "expected": "ok",
-      "got": "ok",
-      "ok": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/93f493917764c51e48c631cfd827d3aee90e8d7554098e21cc026d3a26dc3d1b"
+      "tx": "https://stellar.expert/explorer/testnet/tx/80a4117e6cee810547d7c7ce3254ce04591df38758326bb876fa61a7c398f63b"
     },
     {
       "lane": "refund",
@@ -430,7 +422,15 @@
       "expected": "ok",
       "got": "ok",
       "ok": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/4bccfc19e2bfcad8910ee0aa4628471e9ef9a48ebf02c1db374d19cbdb0a19ee"
+      "tx": "https://stellar.expert/explorer/testnet/tx/adf7dde76fcb90dc8de9a15b878cd1d646cce739e12fb54655d009d800c38551"
+    },
+    {
+      "lane": "recover",
+      "claim": "and can move the money",
+      "expected": "ok",
+      "got": "ok",
+      "ok": true,
+      "tx": "https://stellar.expert/explorer/testnet/tx/0202d26e497de3598c14d5386285ab3ce230d8a9302495de23d6eb099f0eb991"
     },
     {
       "lane": "dust",
@@ -438,7 +438,7 @@
       "expected": "ok",
       "got": "ok",
       "ok": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/cf72326e4187d8db5a93eb432fbf4ed2bd9369fbb5c9b4d54d4a307727b24106"
+      "tx": "https://stellar.expert/explorer/testnet/tx/c7fa8fa5a25c56112007e22eb556ea9d4ed63875a63d2613e8ed261e0d6738df"
     },
     {
       "lane": "receive",
@@ -446,7 +446,7 @@
       "expected": "true",
       "got": "true",
       "ok": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/d47455848249d5f040ecfe5f6076112301238f5c83badcdea09a9c5918a8a20b"
+      "tx": "https://stellar.expert/explorer/testnet/tx/555901ac09a5763d3efa4d460c8e6bed0a116566c13de059c6d32057ff638a72"
     },
     {
       "lane": "receive",
@@ -454,7 +454,7 @@
       "expected": "ok",
       "got": "ok",
       "ok": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/2350947884005f2cab8787f82243bf3e82be3ec03cf86bfac41f719705f72d79"
+      "tx": "https://stellar.expert/explorer/testnet/tx/b48860913d528a035e135a313affe4aa8ca25dacb69336254ef6ba10940a9344"
     },
     {
       "lane": "receive",
@@ -462,7 +462,7 @@
       "expected": "ok",
       "got": "ok",
       "ok": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/50dbdf119b01b372def40359cb395c26fa2ce5cc5abcd337c8f25cf736d3d389"
+      "tx": "https://stellar.expert/explorer/testnet/tx/72c1d7a426334226dea8c3e46e6fafbc7f3e7b4f844ea6ff622f25fdd6323bc8"
     },
     {
       "lane": "receive",
