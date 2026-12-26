@@ -1,5 +1,6 @@
 //! Random sequences of everything an outsider or the address itself can do.
-//! Whatever the order, money is either still on the address or in its wallet.
+//! Whatever the order, money is either still on the address or in its wallet, and
+//! no delivery takes XLM that the next renewal needs.
 use super::*;
 use crate::test::{world, FakeNativeClient, World, START, XLM};
 use proptest::prelude::*;
@@ -13,12 +14,20 @@ use soroban_sdk::{
 enum Step {
     PayUsd(i128),
     PayXlm(i128),
-    Arm { life: u32 },
+    Arm {
+        life: u32,
+    },
     ArmWithAnotherWallet,
     ArmWithoutFloor,
-    SweepUsd { leave: i128 },
-    SweepXlm { leave: i128 },
+    SweepUsd {
+        leave: i128,
+    },
+    SweepXlm {
+        leave: i128,
+    },
     SweepUnlisted,
+    /// The network votes for another account reserve.
+    Demand(i128),
     Wait(u32),
 }
 
@@ -32,6 +41,7 @@ fn step() -> impl Strategy<Value = Step> {
         (-XLM..60 * XLM).prop_map(|leave| Step::SweepUsd { leave }),
         (-XLM..12 * XLM).prop_map(|leave| Step::SweepXlm { leave }),
         Just(Step::SweepUnlisted),
+        (0..8 * XLM).prop_map(Step::Demand),
         (1u32..30).prop_map(Step::Wait),
     ]
 }
@@ -44,7 +54,7 @@ fn run(w: &World, steps: &[Step]) -> Result<(), TestCaseError> {
     StellarAssetClient::new(env, &unlisted).mint(&w.from, &XLM);
     let thief = Address::generate(env);
     let floor = w.plan().floor;
-    let (mut usd, mut xlm) = (0, 0);
+    let (mut usd, mut xlm, mut reserve) = (0, 0, 0);
     let mut bound = false;
 
     for step in steps {
@@ -84,10 +94,17 @@ fn run(w: &World, steps: &[Step]) -> Result<(), TestCaseError> {
                 let _ = w.fwd.try_sweep(&w.from, &w.usd, leave);
             }
             Step::SweepXlm { leave } => {
-                let _ = w.fwd.try_sweep(&w.from, &w.xlm, leave);
+                if let Ok(Ok(_)) = w.fwd.try_sweep(&w.from, &w.xlm, leave) {
+                    let left = w.balance(&w.xlm, &w.from);
+                    prop_assert!(left * 3 >= reserve * 4);
+                }
             }
             Step::SweepUnlisted => {
                 prop_assert!(w.fwd.try_sweep(&w.from, &unlisted, &0).is_err());
+            }
+            Step::Demand(n) => {
+                FakeNativeClient::new(env, &w.xlm).demand(n);
+                reserve = *n;
             }
             Step::Wait(n) => env.ledger().set_sequence_number(now + n),
         }
@@ -133,4 +150,20 @@ fn the_steps_do_move_money() {
         4 * XLM
     );
     assert_eq!(w.env.ledger().sequence(), START);
+
+    // With a larger reserve the same delivery is refused until enough is left behind.
+    let raised = [
+        Step::PayXlm(6 * XLM),
+        Step::Demand(6 * XLM),
+        Step::SweepXlm { leave: 7 * XLM },
+    ];
+    let mut paid = steps.to_vec();
+    paid.extend(raised);
+    let w = world();
+    run(&w, &paid).unwrap();
+    assert_eq!(w.balance(&w.xlm, &w.to), 2 * XLM);
+    paid.push(Step::SweepXlm { leave: 8 * XLM });
+    let w = world();
+    run(&w, &paid).unwrap();
+    assert_eq!(w.balance(&w.xlm, &w.to), 4 * XLM);
 }
