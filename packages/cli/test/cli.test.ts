@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { toDecimal } from 'mortmain-sdk';
 import { run } from '../src/commands.js';
-import { parseAmount } from '../src/output.js';
+import { parseAmount, receiptLine, reportLines } from '../src/output.js';
 
 const WALLET = 'CCLCHXWYTSBLVEXNR6Z57Q6WNRHKZVPMGRHLX6E466MAP3HEATHFH42Q';
 const CLASSIC = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
@@ -77,6 +77,19 @@ describe('wrong usage exits 2 and says why, before touching the network', () => 
       expect(code).toBeGreaterThan(0);
       expect(out + err).not.toContain(PAYER);
     }
+  });
+});
+
+describe('what an audit prints', () => {
+  it('names the network, because the same address can have a working key on another one', () => {
+    const report = { address: 'GABC', network: 'testnet', verdict: 'sound', summary: 'Every check passed.', checks: [], ledger: 1 } as const;
+    expect(reportLines({ ...report, checks: [] })[0]).toBe('GABC  SOUND on testnet');
+  });
+});
+
+describe('links to the explorer', () => {
+  it.each([['mainnet', 'public'], ['testnet', 'testnet']])('for %s go to %s', (network, name) => {
+    expect(receiptLine('sweep', { ok: true, hash: 'ab', ledger: 7 }, network)).toContain(`https://stellar.expert/explorer/${name}/tx/ab`);
   });
 });
 

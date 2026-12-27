@@ -24,14 +24,15 @@ const MEANING: Record<string, string> = {
 export function reportLines(report: AuditReport): string[] {
   const width = Math.max(0, ...report.checks.map((c) => c.title.length));
   return [
-    `${report.address}  ${report.verdict.toUpperCase()}`,
+    `${report.address}  ${report.verdict.toUpperCase()} on ${report.network}`,
     report.summary,
     ...report.checks.map((c) => `  ${MARK[c.status]}  ${c.title.padEnd(width)}  ${c.detail}`),
   ];
 }
 
 export function receiptLine(what: string, receipt: Receipt, network: string): string {
-  const link = receipt.ledger ? `  https://stellar.expert/explorer/${network}/tx/${receipt.hash}` : '';
+  const explorer = network === 'mainnet' ? 'public' : network;
+  const link = receipt.ledger ? `  https://stellar.expert/explorer/${explorer}/tx/${receipt.hash}` : '';
   const meaning = MEANING[receipt.code ?? ''];
   return `${receipt.ok ? 'ok  ' : 'FAIL'}  ${what}${receipt.ok ? '' : `: ${receipt.code}`}${meaning ? ` (${meaning})` : ''}${link}`;
 }

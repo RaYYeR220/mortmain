@@ -35,6 +35,8 @@ And on a private network whose rules are changed on the way, by `npm run prove:f
 
 Token allowances survive the deletion of an account. Somebody who opens an address for you could first open the account normally, approve themselves, delete it, and only then perform a clean birth. The result looks perfect and can be emptied. `npm run prove` performs this theft for real and shows that the audit refuses the address (`born-clean`).
 
+The same trick works across networks. An address can be sound on testnet while its key works as usual on mainnet. Every report names the network it is about, and the site warns next to a testnet verdict.
+
 If somebody else opened your address, audit it before you use it. If you opened it with this SDK, the key never existed outside one function call.
 
 The audit needs a history server that goes back far enough. When it cannot see the whole past it says `unverified`, not `sound`.

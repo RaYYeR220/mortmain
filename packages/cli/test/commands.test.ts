@@ -35,7 +35,7 @@ const courier = sdk.deriveCourier({
   asset: usdc, amount: 50_000_000n, start: 1_000, salt: 7n, memo: { type: 'text', value: '42' },
 });
 const ok = { ok: true, hash: 'ab'.repeat(32), ledger: 9 };
-const audited = (verdict: sdk.AuditReport['verdict']): sdk.AuditReport => ({ address: EXCHANGE, ledger: 1_000, verdict, summary: '', checks: [] });
+const audited = (verdict: sdk.AuditReport['verdict']): sdk.AuditReport => ({ address: EXCHANGE, network: 'testnet', ledger: 1_000, verdict, summary: '', checks: [] });
 const failed = (code: string, more = {}) => ({ ok: false, hash: '', code, ...more });
 
 async function cli(args: string) {

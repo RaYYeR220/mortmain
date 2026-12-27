@@ -13,11 +13,13 @@ import { Links } from './Links.js';
 
 const VERDICTS: Record<AuditReport['verdict'], string> = {
   sound: 'Sound',
-  warning: 'Holds, with something to know',
+  warning: 'Holds, with something to know,',
   unverified: 'Could not be fully checked',
   broken: 'Do not send money here',
   'not-mortmain': 'Not a Mortmain address',
 };
+/** These say that an address is good. The same address can be somebody's ordinary account on the other network. */
+const GOOD: AuditReport['verdict'][] = ['sound', 'warning'];
 const MARKS = { pass: 'Holds', warn: 'Note', fail: 'Fails', unknown: 'Unknown' } as const;
 
 interface Seen {
@@ -163,13 +165,14 @@ export default function Check({ address }: { address: string }) {
   return (
     <OnNetwork value={real ? 'mainnet' : 'testnet'}>
       <div className="wrap page check">
-        <h1 className={report ? `verdict-${report.verdict}` : ''} aria-live="polite">{report ? VERDICTS[report.verdict] : problem ? 'No answer' : 'Checking…'}</h1>
+        <h1 className={report ? `verdict-${report.verdict}` : ''} aria-live="polite">{report ? `${VERDICTS[report.verdict]}${GOOD.includes(report.verdict) ? ` on ${report.network}` : ''}` : problem ? 'No answer' : 'Checking…'}</h1>
         <p className="wrap-anywhere"><Id id={address} full /></p>
         {problem && <p className="problem" role="alert">{problem} <button type="button" className="text" onClick={start}>Try again</button></p>}
         {!report && !problem && <p className="muted">Working out all its renewals from public data and comparing them with the network. This takes a few seconds.</p>}
         {report && (
           <>
-            <p className="lead">{report.summary}{real && ' This one is on mainnet, with real money.'}</p>
+            <p className="lead">{report.summary}</p>
+            {report.plan && !real && <p className="note">This is testnet, where money is free. It says nothing about the same address on mainnet, where its key may still work. Do not send real money to it.</p>}
             {report.plan && report.linksLeft !== undefined && (
               <Links links={report.plan.links} left={report.linksLeft} start={report.plan.start} every={report.plan.every} ledger={report.ledger} />
             )}

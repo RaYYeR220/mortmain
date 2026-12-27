@@ -33,6 +33,8 @@ export interface Check {
 
 export interface AuditReport {
   address: string;
+  /** What was audited. The same address can be an ordinary account with a working key on another network. */
+  network: Network['name'];
   /**
    * `sound`: every check passed. `warning`: they hold, with something to know.
    * `unverified`: a check could not be made. `broken`: do not send money here.
@@ -98,7 +100,7 @@ const xlm = (stroops: bigint) => `${Number(stroops) / 1e7} XLM`;
 /** Reaches a verdict from facts alone. Makes no network calls. */
 export function judge(net: Network, facts: ChainFacts): AuditReport {
   const { address, ledger, account, plan: bound } = facts;
-  const report = { address, ledger, checks: [] as Check[] };
+  const report = { address, network: net.name, ledger, checks: [] as Check[] };
   if (!account) {
     return { ...report, verdict: 'not-mortmain', summary: 'This account does not exist on the network.' };
   }

@@ -51,7 +51,7 @@ test('exchange to passkey wallet and back, and the address passes its audit', as
   await expect(page.getByTestId('outcome')).toContainText('user 42');
   await expect(page.getByTestId('at-wallet')).toContainText('20');
   await page.getByRole('link', { name: 'Check every guarantee yourself' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Sound');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Sound on testnet');
 });
 
 test('a reload in the middle of a payment finishes it and pays once', async ({ page }) => {
@@ -73,7 +73,7 @@ test('money an exchange cannot take comes back', async ({ page }) => {
 
 test('checks any address and says what is wrong with a bad one', async ({ page }) => {
   await page.goto(`/a/${demo.address}`);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Sound');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Sound on testnet');
   await expect(page.getByText('Holds', { exact: true })).toHaveCount(12);
 
   await press(page, 'Renew too early');
