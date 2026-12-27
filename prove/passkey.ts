@@ -1,7 +1,7 @@
 import { createHash, createPublicKey, generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { Asset, Keypair, rpc } from '@stellar/stellar-sdk';
 import { SmartAccountKit, type TransactionResult } from 'smart-account-kit';
-import { patient, type Client, type Receipt } from 'mortmain-sdk';
+import { patient, relayer, type Client, type Receipt } from 'mortmain-sdk';
 
 // The kit makes servers of its own.
 patient(rpc.Server.prototype);
@@ -79,8 +79,10 @@ export async function createPasskeyWallet(
     allowedOrigins: [`https://${RP_ID}`],
     webAuthn: softwarePasskey(key),
     indexerUrl: false,
+    timeoutInSeconds: 120,
   });
-  const { contractId, submitResult } = await kit.createWallet('Mortmain proof', 'proof', { autoSubmit: true });
+  Object.assign(kit, { relayer: relayer(client, payer) }); // Its settings only take the URL of a server.
+  const { contractId, submitResult } = await kit.createWallet('Mortmain proof', 'proof', { autoSubmit: true, forceMethod: 'relayer' });
   return {
     address: contractId,
     deployed: toReceipt(submitResult!),

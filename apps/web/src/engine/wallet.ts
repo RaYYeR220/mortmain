@@ -1,6 +1,6 @@
 import { rpc, type Asset, type Keypair } from '@stellar/stellar-sdk';
 import { LocalStorageAdapter, SmartAccountKit, type TransactionResult } from 'smart-account-kit';
-import { patient, type Network, type Receipt } from 'mortmain-sdk';
+import { patient, relayer, type Client, type Receipt } from 'mortmain-sdk';
 
 // The kit makes servers of its own.
 patient(rpc.Server.prototype);
@@ -11,10 +11,10 @@ const VERIFIER = 'CC7EKIHQP3TN4CARQDND6CEOY2UXLWWC2X5GHTD5NLAT7BG5GPZIOM3F';
 
 export const passkeysWork = (): boolean => typeof PublicKeyCredential !== 'undefined' && window.isSecureContext;
 
-const kitFor = (net: Network, payer: Keypair) =>
-  new SmartAccountKit({
-    rpcUrl: net.rpcUrl,
-    networkPassphrase: net.passphrase,
+function kitFor(client: Client, payer: Keypair): SmartAccountKit {
+  const kit = new SmartAccountKit({
+    rpcUrl: client.net.rpcUrl,
+    networkPassphrase: client.net.passphrase,
     accountWasmHash: ACCOUNT_CODE,
     webauthnVerifierAddress: VERIFIER,
     deployerSecret: payer.secret(),
@@ -22,7 +22,11 @@ const kitFor = (net: Network, payer: Keypair) =>
     allowedOrigins: [location.origin],
     storage: new LocalStorageAdapter('mortmain-wallet'),
     indexerUrl: false,
+    timeoutInSeconds: 120,
   });
+  // Its settings only take the URL of a server.
+  return Object.assign(kit, { relayer: relayer(client, payer) });
+}
 
 const toReceipt = (r: TransactionResult | undefined): Receipt => {
   if (!r) return { ok: false, hash: '', code: 'not_submitted' };
@@ -31,20 +35,20 @@ const toReceipt = (r: TransactionResult | undefined): Receipt => {
 };
 
 /** A new smart wallet whose only signer is a passkey on this device. `payer` pays the fees. */
-export async function createWallet(net: Network, payer: Keypair): Promise<{ address: string; receipt: Receipt }> {
+export async function createWallet(client: Client, payer: Keypair): Promise<{ address: string; receipt: Receipt }> {
   if (!passkeysWork()) throw new Error('This browser has no passkeys. Paste the address of a wallet you already have.');
-  const { contractId, submitResult } = await kitFor(net, payer).createWallet('Mortmain', 'Test wallet', { autoSubmit: true });
+  const { contractId, submitResult } = await kitFor(client, payer).createWallet('Mortmain', 'Test wallet', { autoSubmit: true, forceMethod: 'relayer' });
   return { address: contractId, receipt: toReceipt(submitResult) };
 }
 
 /** A payment out of the wallet. Asks for the passkey. */
 export async function payFromWallet(
-  net: Network,
+  client: Client,
   payer: Keypair,
   o: { wallet: string; to: string; asset: Asset; stroops: bigint },
 ): Promise<Receipt> {
-  const kit = kitFor(net, payer);
+  const kit = kitFor(client, payer);
   const connected = await kit.connectWallet();
   if (connected?.contractId !== o.wallet) throw new Error('The passkey of this wallet is not in this browser.');
-  return toReceipt(await kit.transfer(o.asset.contractId(net.passphrase), o.to, Number(o.stroops) / 1e7));
+  return toReceipt(await kit.transfer(o.asset.contractId(client.net.passphrase), o.to, Number(o.stroops) / 1e7));
 }

@@ -251,6 +251,11 @@ export class Client {
     return this.prepareAndSubmit(payer, op);
   }
 
+  /** Sends a call that everybody it needs has signed for already, such as a smart wallet. `payer` only pays. */
+  async relay(payer: Keypair, func: xdr.HostFunction, auth: xdr.SorobanAuthorizationEntry[]): Promise<Receipt> {
+    return this.prepareAndSubmit(payer, Operation.invokeHostFunction({ func, auth }));
+  }
+
   /**
    * Delivers what `address` holds of `token`, except for `leave`, to its wallet. Anyone
    * may do this. A dry run costs nothing and returns the amount it would deliver.

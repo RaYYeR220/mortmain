@@ -47,7 +47,7 @@ async function makeAccounts(): Promise<Accounts> {
 export const operations: Operations = {
   makeAccounts,
 
-  createWallet: (accounts) => createWallet(TESTNET, payerOf(accounts)),
+  createWallet: (accounts) => createWallet(client, payerOf(accounts)),
 
   checkWallet: (address) => validateWallet(address, TESTNET.forwarder),
 
@@ -84,7 +84,7 @@ export const operations: Operations = {
     const { status, detail } = await checkCourier(client, courier);
     if (status === 'fail') throw new Error(detail);
     const { wallet, address, asset, amount } = courier.input;
-    return payFromWallet(TESTNET, payerOf(accounts), { wallet, to: address, asset, stroops: amount });
+    return payFromWallet(client, payerOf(accounts), { wallet, to: address, asset, stroops: amount });
   },
 
   async advanceCourier(accounts, { json }) {

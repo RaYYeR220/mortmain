@@ -18,6 +18,7 @@ const { verdict } = await audit(client, address); // 'sound'
 | `audit` | Checks every guarantee of any address against the network |
 | `loadChain`, `renew`, `sweepAll` | Rebuild the renewals from public data, run the ones that are due, deliver what arrived |
 | `openCourier`, `checkCourier`, `advance` | Pay an exchange from a smart wallet, memo included, with a way back |
+| `relayer` | Sends what a smart wallet has signed, and pays the fee. Fits the relayer slot of `smart-account-kit` |
 | `deriveChain`, `newPlan` | The construction itself, without a network |
 
 The construction is specified in [SPEC.md](https://github.com/RaYYeR220/mortmain/blob/main/SPEC.md). `vectors/v1.json` in this package has test vectors for other implementations. Read [SECURITY.md](https://github.com/RaYYeR220/mortmain/blob/main/SECURITY.md) before you use it with real money.
