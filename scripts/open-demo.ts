@@ -18,6 +18,7 @@ function ok(receipt: Receipt): string {
 
 const { address, deadKey, receipts } = await openAddress(client, { to: wallet, assets: [dollar, Asset.native()], funder });
 const born = ok(receipts[0]!.receipt);
+const bornAt = new Date().toISOString();
 ok(receipts.at(-1)!.receipt);
 
 const pay = Operation.payment({ destination: address, asset: dollar, amount: '25' });
@@ -33,6 +34,6 @@ ok(await client.send(funder, [pay]));
 
 const { verdict } = await audit(client, address);
 if (verdict !== 'sound') throw new Error(`The audit says ${verdict}.`);
-const demo = { network: TESTNET.name, forwarder: TESTNET.forwarder, address, deadKey, wallet, born, paid, delivered };
+const demo = { network: TESTNET.name, forwarder: TESTNET.forwarder, address, deadKey, wallet, bornAt, born, paid, delivered };
 writeFileSync(new URL('../proof/demo.json', import.meta.url), `${JSON.stringify(demo, null, 2)}\n`);
 console.log(demo);

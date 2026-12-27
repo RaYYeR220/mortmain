@@ -13,7 +13,7 @@ Every known way around this has a catch: the address expires, or everybody's mon
 *Mortmain* is an old legal word for property that can never change hands: "dead hand".
 
 <!-- proof -->
-**63 of 63 claims held** in the recorded run (2026-12-26, 95 seconds). [Every claim with its transaction](proof/README.md). On a private network whose rules change, 27 of 27.
+**63 of 63 claims held** in the recorded run (2026-12-27, 95 seconds). [Every claim with its transaction](proof/README.md). On a private network whose rules change, 27 of 27.
 <!-- /proof -->
 
 ## Run it
@@ -119,10 +119,13 @@ The exact construction, enough to write a second implementation from, is in [SPE
 | | Works on today's network | No expiry | No pooled funds | No key held for the user |
 |---|---|---|---|---|
 | Burner address with an allowance | yes | **no**, 180 days | yes | yes |
+| Every renewal listed on the account at birth ([Letterbox](https://github.com/Spagero763/letterbox)) | yes | **no**, about 839 days | yes | yes |
 | Shared account with memos | yes | yes | **no** | **no** |
 | One account per user, run by a service | yes | yes | yes | **no** |
 | Contract signers for classic accounts ([CAP-72](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0072.md)) | **no**, needs a protocol change | yes | yes | yes |
 | Mortmain | yes | 100 years | yes | yes |
+
+**Letterbox got to the shared idea first.** It is another project of this hackathon, published on 15 December: approvals fixed in advance, submitted by anyone, on an address with no key. We found it on 27 December, when Mortmain was already built. The difference is the chain. Letterbox puts all renewals on the account at birth, an account has room for 20, and then the address ends. In Mortmain each renewal names the next one, so the account never holds more than two and the chain can be as long as we like. Mortmain also stores no renewals, and it covers the way back to the exchange.
 
 The last-but-one row is what Stellar's own developers are discussing in [#1763](https://github.com/orgs/stellar/discussions/1763). The goal there: "The wallet gets a permanent deposit address with no key to hold, no expiry, and no exchange change." Mortmain reaches it on Protocol 30 as it is, except that 100 years is not forever.
 

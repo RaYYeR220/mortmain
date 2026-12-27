@@ -1,8 +1,8 @@
 {
   "network": "private",
   "wasmHash": "5b3771771abc853f1721924e6a99b27db6d58a1232e08806b39563fe73458400",
-  "date": "2026-12-26T00:56:05.899Z",
-  "seconds": 180,
+  "date": "2026-12-27T14:42:54.821Z",
+  "seconds": 197,
   "passed": 27,
   "missed": 0,
   "notes": [
@@ -26,8 +26,8 @@
     {
       "lane": "storage",
       "claim": "the first renewal took the shortest of its four lifetimes",
-      "expected": "750069",
-      "got": "750069",
+      "expected": "750073",
+      "got": "750073",
       "ok": true
     },
     {

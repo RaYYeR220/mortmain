@@ -31,6 +31,7 @@
 
 ## What we do not claim
 
+- **That the shared idea is only ours.** [Letterbox](https://github.com/Spagero763/letterbox) published keyless addresses kept alive by pre-authorised approvals ten days before our first commit. New here are the chain that outlives the 20 entries an account can hold, and the way back.
 - **That it is on mainnet.** Everything above is testnet or a private network.
 - **That it works with a particular exchange.** None was involved. The address accepts ordinary payments, which is what exchanges send. An exchange that can only pay by creating a new account, or that blocks unknown addresses, is outside our control.
 - **That it works for 100 years.** The chain is built for that. Nobody can promise what the network will look like. See "Ways to lose a renewal" in [SECURITY.md](SECURITY.md).
