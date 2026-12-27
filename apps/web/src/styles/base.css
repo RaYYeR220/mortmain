@@ -50,7 +50,7 @@ button { cursor: pointer; }
 .skip { position: absolute; left: 16px; top: -60px; z-index: 5; padding: 8px 14px; background: var(--ink); color: var(--ground); }
 .skip:focus { top: 16px; }
 
-.button { display: inline-flex; align-items: center; justify-content: center; min-height: 50px; padding: 10px 26px; border: 1px solid var(--accent); border-radius: 99px; background: var(--accent); color: var(--on-accent); font-weight: 500; text-decoration: none; transition: background 0.2s; }
+.button { display: inline-flex; align-items: center; justify-content: center; min-height: 50px; padding: 10px 26px; border: 1px solid var(--accent); border-radius: 99px; background: var(--accent); color: var(--on-accent); font-weight: 500; text-decoration: none; }
 .button:hover { background: #ffc296; }
 .button.quiet { background: none; color: var(--ink); border-color: var(--line-strong); }
 .button.quiet:hover { border-color: var(--ink); }
