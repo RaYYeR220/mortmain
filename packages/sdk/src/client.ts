@@ -17,7 +17,9 @@ import {
   xdr,
 } from '@stellar/stellar-sdk';
 import { toHex } from './derive.js';
+import { horizon } from './history.js';
 import { assetToString, type Network } from './network.js';
+import { patient } from './patient.js';
 import { LIFE, planFromScVal, type Plan } from './plan.js';
 import { codeKey, instanceKey, planKey } from './resources.js';
 import { DAY, MONTH } from './units.js';
@@ -125,7 +127,7 @@ export class Client {
   readonly rpc: rpc.Server;
 
   constructor(readonly net: Network) {
-    this.rpc = new rpc.Server(net.rpcUrl, { allowHttp: net.name === 'private' });
+    this.rpc = patient(new rpc.Server(net.rpcUrl, { allowHttp: net.name === 'private' }));
   }
 
   /** A new account filled with free test money. Testnet only. */
@@ -139,12 +141,21 @@ export class Client {
 
   /** The last ledger, and what an account has to keep per entry on that day, in stroops. */
   async latest(): Promise<{ ledger: number; baseReserve: bigint }> {
-    const { sequence, headerXdr } = await this.rpc.getLatestLedger();
-    return { ledger: sequence, baseReserve: BigInt(headerXdr.baseReserve) };
+    const ledger = await this.latestLedger();
+    return { ledger, baseReserve: await this.baseReserve(ledger) };
   }
 
+  /** `getLatestLedger` would send the whole ledger along: 3 MB on mainnet for one number. */
   async latestLedger(): Promise<number> {
-    return (await this.latest()).ledger;
+    return (await this.rpc.getHealth()).latestLedger;
+  }
+
+  /** Horizon knows it in 2 KB. If Horizon is gone or stuck in the past, the RPC server still does. */
+  private async baseReserve(ledger: number): Promise<bigint> {
+    const page = await horizon<{ _embedded: { records: { sequence: number; base_reserve_in_stroops: number }[] } }>(this.net, '/ledgers?order=desc&limit=1');
+    const last = page?._embedded.records[0];
+    if (last && last.sequence > ledger - 100) return BigInt(last.base_reserve_in_stroops);
+    return BigInt((await this.rpc.getLatestLedger()).headerXdr.baseReserve);
   }
 
   /**

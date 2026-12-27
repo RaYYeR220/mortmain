@@ -41,6 +41,35 @@ async function woken(stored: [xdr.LedgerKey, number][], lasting?: number): Promi
 }
 const ids = (...keys: xdr.LedgerKey[]) => keys.map((k) => k.toXdr('base64'));
 
+describe('latest', () => {
+  /** What the client says when Horizon answers like this and the RPC server knows of a raised reserve. */
+  const latest = async (horizon: () => Promise<Response>) => {
+    vi.stubGlobal('fetch', horizon);
+    const client = new Client(net);
+    const getLatestLedger = vi.fn(async () => ({ sequence: NOW, headerXdr: { baseReserve: 9_000_000 } }));
+    Object.assign(client, { rpc: { getHealth: async () => ({ latestLedger: NOW }), getLatestLedger } });
+    try {
+      return { ...await client.latest(), heavyCalls: getLatestLedger.mock.calls.length };
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  };
+  const ledger = (sequence: number) => async () =>
+    Response.json({ _embedded: { records: [{ sequence, base_reserve_in_stroops: 5_000_000 }] } });
+
+  it('does not download a whole ledger to learn two numbers', async () => {
+    expect(await latest(ledger(NOW - 1))).toEqual({ ledger: NOW, baseReserve: 5_000_000n, heavyCalls: 0 });
+  });
+
+  it.each([
+    ['is gone', async () => { throw new TypeError('fetch failed'); }],
+    ['answers with an error', async () => Response.json({ status: 503 }, { status: 503 })],
+    ['stopped in the past', ledger(NOW - 101)],
+  ])('asks the RPC server when Horizon %s', async (_, horizon) => {
+    expect(await latest(horizon)).toEqual({ ledger: NOW, baseReserve: 9_000_000n, heavyCalls: 1 });
+  });
+});
+
 describe('wakeContracts', () => {
   it('spends nothing while everything is live', async () => {
     expect(await woken([[forwarder, LATER], [code, LATER], [token, LATER], [record, LATER]])).toEqual([]);

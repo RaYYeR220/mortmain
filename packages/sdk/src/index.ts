@@ -5,6 +5,7 @@ export * from './resources.js';
 export * from './derive.js';
 export * from './birth.js';
 export * from './schedule.js';
+export * from './patient.js';
 export * from './client.js';
 export * from './history.js';
 export * from './audit.js';

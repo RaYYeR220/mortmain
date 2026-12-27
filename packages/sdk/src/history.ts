@@ -113,7 +113,7 @@ const MAX_PAGES = 10;
 /** Reads from the history server; `undefined` when it cannot answer, so checks report `unknown`. */
 export async function horizon<T>(net: Network, path: string): Promise<T | undefined> {
   try {
-    const response = await fetch(`${net.horizonUrl}${path}`);
+    const response = await fetch(`${net.horizonUrl}${path}`, { signal: AbortSignal.timeout(20_000) });
     return response.ok ? ((await response.json()) as T) : undefined;
   } catch {
     return undefined;
