@@ -41,6 +41,7 @@ const { address, chain, receipts } = await openAddress(client, {
   onPlanned: (planned) => { if (real) writeFileSync('address.json', chainToJson(planned, client.net)); },
 });
 await done('born', receipts[0]?.receipt);
+const bornAt = new Date().toISOString();
 await done('armed', receipts[1]?.receipt);
 
 await done('paid in', await client.send(payer, [
@@ -63,6 +64,6 @@ await done('paid out', await deliver(client, courier, payer));
 await done('left there', await client.send(payer, [Operation.payment({ destination: address, asset: dollar, amount: dollars })]));
 const { verdict } = await audit(client, address);
 if (verdict !== 'sound') throw new Error(`The audit says ${verdict}.`);
-const result = { network, forwarder: client.net.forwarder, address, deadKey: key.secret(), wallet: wallet.address, dollars, transactions };
+const result = { network, forwarder: client.net.forwarder, address, deadKey: key.secret(), wallet: wallet.address, bornAt, dollars, transactions };
 if (real) writeFileSync(new URL('../proof/mainnet.json', import.meta.url), `${JSON.stringify(result, null, 2)}\n`);
 console.log(result);

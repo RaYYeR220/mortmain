@@ -1,5 +1,6 @@
 # What we claim, and how to check it
 
+- **Mainnet**: we did it once with real money. The [transactions](proof/README.md#on-stellar-mainnet) are there for good.
 - **Live**: `npm run prove` does it on Stellar testnet in front of you. The [recorded run](proof/README.md) links the transactions.
 - **Private network**: `npm run prove:future` does it on a Stellar network of its own, in Docker, because it needs the network's rules to change.
 - **Tested**: covered by the test suite, `npm test` or `cargo test`.
@@ -7,6 +8,8 @@
 
 | Claim | Kind | Where |
 |---|---|---|
+| The whole trip works with real USDC: to an address, to a passkey wallet, and out with a memo | Mainnet, December 27, 2026 | [nine transactions](proof/README.md#on-stellar-mainnet) |
+| The key of an address with real dollars on it steals nothing | Mainnet, and you can try it | [the site](https://usemortmain.vercel.app/#steal), or the command in the [README](README.md#take-the-money) |
 | The key of a deposit address can do nothing: not pay, not change signers, not approve, not delete | Live | lane `attack` |
 | An exchange-style payment reaches a passkey wallet, and that wallet can pay the exchange back with a memo | Live | lane `trip` |
 | Delivery works for a wallet that is not deployed yet | Live | lane `receive` |
@@ -32,7 +35,7 @@
 ## What we do not claim
 
 - **That the shared idea is only ours.** [Letterbox](https://github.com/Spagero763/letterbox) published keyless addresses kept alive by pre-authorised approvals ten days before our first commit. New here are the chain that outlives the 20 entries an account can hold, and the way back.
-- **That it is on mainnet.** Everything above is testnet or a private network.
+- **That anybody else uses it on mainnet.** There is one address there, and we opened it. The attacks and the odd cases above ran on testnet or a private network, against the same contract code.
 - **That it works with a particular exchange.** None was involved. The address accepts ordinary payments, which is what exchanges send. An exchange that can only pay by creating a new account, or that blocks unknown addresses, is outside our control.
 - **That it works for 100 years.** The chain is built for that. Nobody can promise what the network will look like. See "Ways to lose a renewal" in [SECURITY.md](SECURITY.md).
 - **That an address needs no help whatever happens.** If the network more than doubles its account reserve and nobody sends the address some XLM before its next renewal, a stranger can end its chain. The last claims of lane `reserve` show it.

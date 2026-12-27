@@ -15,13 +15,15 @@ Every known way around this has a catch: the address expires, or everybody's mon
 *Mortmain* is an old legal word for property that can never change hands: "dead hand".
 
 <!-- proof -->
-**63 of 63 claims held** in the recorded run (2026-12-27, 95 seconds). [Every claim with its transaction](proof/README.md). On a private network whose rules change, 27 of 27.
+**On mainnet, 2 real USDC went all the way round:** to an address, to a passkey wallet and out again with a memo. [Every transaction](proof/README.md#on-stellar-mainnet).
+
+**On testnet, 63 of 63 claims held**, attacks included, in the recorded run (2026-12-27, 95 seconds). [Every claim with its transaction](proof/README.md#on-stellar-testnet). On a private network whose rules change, 27 of 27.
 <!-- /proof -->
 
 ## Check it in five minutes
 
-1. **Steal the money.** Open [usemortmain.vercel.app](https://usemortmain.vercel.app/#steal). The private key of a live address is on the page. Your browser signs with it and sends the theft to the network, which answers `tx_bad_auth`.
-2. **Take the whole trip.** [Make a wallet with a passkey](https://usemortmain.vercel.app/app), give it an address, let a test exchange pay it, deliver the money, send some back with a memo. About two minutes, no sign-up, nothing to pay.
+1. **Steal the money.** Open [usemortmain.vercel.app](https://usemortmain.vercel.app/#steal). The private key of a mainnet address with real dollars on it is on the page. Your browser signs with it and sends the theft to the network, which answers `tx_bad_auth`.
+2. **Take the whole trip.** [Make a wallet with a passkey](https://usemortmain.vercel.app/app), give it an address, let a test exchange pay it, deliver the money, send some back with a memo. On testnet, about two minutes, no sign-up, nothing to pay.
 3. **See why it holds.** [The audit](https://usemortmain.vercel.app/a/GARYWCL7GPCYJCRTDT5QU3PXFE3DYVTT64C2HA77FZN7L65WKV7D7EEW) works out all 456 renewals from public data and compares them with the network. Press "Renew too early" to be refused.
 4. **Run the proof** below, or read [the last recorded one](proof/README.md).
 
@@ -41,19 +43,26 @@ An address is meant to outlive today's network settings, and testnet does not ch
 <!-- demo -->
 ## Take the money
 
-This is the secret key of a deposit address on testnet, [`GARYWC…7D7EEW`](https://stellar.expert/explorer/testnet/account/GARYWCL7GPCYJCRTDT5QU3PXFE3DYVTT64C2HA77FZN7L65WKV7D7EEW). Try to spend 1 XLM from it with the official [Stellar CLI](https://developers.stellar.org/docs/tools/cli):
+This is the secret key of an address on Stellar mainnet with 2 real USDC on it, [`GALCSA…P2CJAW`](https://stellar.expert/explorer/public/account/GALCSAUGEK4DIYXJ5DBYNGACRYSC7JFTNWTXGC673JQZW4KHRMP2CJAW). Send them to yourself with the official [Stellar CLI](https://developers.stellar.org/docs/tools/cli):
 
 ```sh
-stellar tx new payment --network testnet --amount 10000000 \
-  --source-account SDRPHYDRYJTQSGQ7ZNK4Q2O64PMTZHJNETAETWQ3SING5O7UFFMYFDJ3 \
-  --destination GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR
+stellar tx new payment --amount 20000000 \
+  --asset USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN \
+  --source-account SDUE4U5AQZHQWIUMDXL7IZZSCO3S7WGZ5LK2HLWBQLQNZZ4ER7NBJPXL \
+  --destination GALCSAUGEK4DIYXJ5DBYNGACRYSC7JFTNWTXGC673JQZW4KHRMP2CJAW \
+  --rpc-url https://mainnet.sorobanrpc.com \
+  --network-passphrase "Public Global Stellar Network ; September 2015"
 ```
 
 ```
 error: transaction submission failed: TxBadAuth
 ```
 
-Then see what the address is, in the folder from above: `npx mortmain audit GARYWCL7GPCYJCRTDT5QU3PXFE3DYVTT64C2HA77FZN7L65WKV7D7EEW`.
+Put your own address after `--destination`; the answer is the same. Then see why, in the folder from above:
+
+```sh
+npx mortmain audit GALCSAUGEK4DIYXJ5DBYNGACRYSC7JFTNWTXGC673JQZW4KHRMP2CJAW --network mainnet
+```
 <!-- /demo -->
 
 ## Who it is for
@@ -145,10 +154,11 @@ Their overview of the options names the main concern about such addresses: ["Tru
 
 ## What is real and what is not
 
-- **It runs on Stellar testnet. It is not on mainnet yet.** Every claim is shown with real transactions, and nothing is mocked.
-- The dollars are Circle's testnet USDC, bought on the testnet exchange. If none are for sale that day, the proof says so and makes its own token.
+- **On mainnet there is one address, opened by us.** It made the whole trip once, with 2 real USDC. Nobody else has used it with real money yet.
+- **Everything else runs on testnet**, the attacks and the site's trip included, because it takes many accounts and money should be free there. It is the same contract, byte for byte, and nothing is mocked.
+- The testnet dollars are Circle's testnet USDC, bought on the testnet exchange. If none are for sale that day, the proof says so and makes its own token.
 - The wallet in the round trip is an [OpenZeppelin smart account](https://github.com/OpenZeppelin/stellar-contracts), signed for by a passkey. In the proof the passkey is made in software.
-- **The "exchange" is an ordinary testnet account.** No real exchange took part.
+- **The "exchange" is an ordinary account of ours**, on both networks. No real exchange took part.
 - Missed renewals are shown on a schedule of 4 ledgers instead of 80 days. The rules are the same; only the numbers in the plan differ. The four thefts and the early renewal run against the real 100-year schedule.
 
 Every statement with its evidence, and the list of what we do not claim: [CLAIMS.md](CLAIMS.md).
@@ -163,6 +173,8 @@ Every statement with its evidence, and the list of what we do not claim: [CLAIMS
 - **Not audited by a third party.** What we attacked and what can go wrong is in [SECURITY.md](SECURITY.md).
 
 Two things we got wrong first. The first version kept the whole contract in storage from inside every renewal; that cost about 12 XLM each time and failed on the live network, because it was more than the limits fixed at birth. And a later version could be killed by the network itself: had the account reserve gone up, a stranger could have delivered the XLM that the next renewal needed, and locked up everything that arrived afterwards. Now the forwarder refuses that delivery, and `prove:future` tries it.
+
+Mainnet then taught us two things that testnet never shows. One public server address can be many machines, and some are a ledger behind: right after a payment they answer as if it had not happened. And the wallet library we use always offers the lowest fee, so on a busy day its transactions are never picked up. The SDK now asks again when an answer is older than its own last transaction ([`patient.ts`](packages/sdk/src/patient.ts)), and it can send for such a library at a fee that gets through ([`relayer.ts`](packages/sdk/src/relayer.ts)).
 
 ## What is in here
 

@@ -1,8 +1,9 @@
-// Writes the recorded proof, the demo address and the example into the documents, so
+// Writes the recorded proofs, the published addresses and the example into the documents, so
 // that nothing in them is typed by hand.
 //   npx tsx scripts/render-proof.ts          updates README.md and proof/README.md
 //   npx tsx scripts/render-proof.ts --check  fails if either is out of date
 import { readFileSync, writeFileSync } from 'node:fs';
+import { MAINNET } from 'mortmain-sdk';
 import type { Claim } from '../prove/report.js';
 
 interface Recorded {
@@ -15,18 +16,35 @@ interface Recorded {
   claims: Claim[];
 }
 
-interface Demo {
+interface Mainnet {
   forwarder: string;
   address: string;
   deadKey: string;
-  born: string;
+  wallet: string;
+  bornAt: string;
+  dollars: string;
+  transactions: Record<keyof typeof STEPS, string>;
 }
+
+const STEPS = {
+  wallet: 'A wallet is created whose only signer is a passkey',
+  born: 'The address is born, and its key loses all power in the same transaction',
+  armed: 'Its first renewal runs',
+  'paid in': 'The dollars are bought on Stellar’s own exchange and arrive at the address',
+  delivered: 'They are delivered to the wallet',
+  'courier opened': 'A courier is opened for the way back',
+  'wallet pays': 'The passkey signs a payment to the courier',
+  'paid out': 'The courier pays the other side, with the memo it asked for, and deletes itself',
+  'left there': 'The dollars go back to the address, for anybody to try to take',
+};
 
 const file = (path: string) => new URL(`../${path}`, import.meta.url);
 const read = (path: string) => readFileSync(file(path), 'utf8').replaceAll('\r\n', '\n');
 const proof: Recorded = JSON.parse(read('proof/recorded.json'));
 const future: Recorded = JSON.parse(read('proof/future.json'));
-const demo: Demo = JSON.parse(read('proof/demo.json'));
+const demo: { address: string } = JSON.parse(read('proof/demo.json'));
+const mainnet: Mainnet = JSON.parse(read('proof/mainnet.json'));
+const EXPLORER = 'https://stellar.expert/explorer/public';
 const day = proof.date.slice(0, 10);
 const total = proof.passed + proof.missed;
 if (future.wasmHash !== proof.wasmHash) throw new Error('The two recorded proofs are about different builds.');
@@ -61,7 +79,17 @@ function tables(claims: Claim[], titles: Record<string, string>): string {
 
 const page = `# Recorded proof
 
-A failure code such as \`tx_bad_auth\` is a pass: that action had to be refused, for exactly that reason. This page is generated from [\`recorded.json\`](recorded.json) and [\`future.json\`](future.json).
+A failure code such as \`tx_bad_auth\` is a pass: that action had to be refused, for exactly that reason. This page is generated from [\`mainnet.json\`](mainnet.json), [\`recorded.json\`](recorded.json) and [\`future.json\`](future.json).
+
+## On Stellar mainnet
+
+${mainnet.dollars} real USDC went all the way round on ${mainnet.bornAt.slice(0, 10)}, in one run of [\`round-trip.ts\`](../scripts/round-trip.ts). The passkey was made in software, and the part of the exchange was played by an account of ours.
+
+| Step | |
+|---|---|
+${Object.entries(STEPS).map(([step, title]) => `| ${title} | [transaction](${EXPLORER}/tx/${mainnet.transactions[step as keyof typeof STEPS]}) |`).join('\n')}
+
+Address [\`${mainnet.address}\`](${EXPLORER}/account/${mainnet.address}), wallet \`${mainnet.wallet}\`, forwarder \`${mainnet.forwarder}\`. The code is the one that the proofs below are about.
 
 ## On Stellar testnet
 
@@ -76,25 +104,32 @@ One run of \`npm run prove:future -- --save\`, ${future.date.slice(0, 10)}: **${
 
 ${tables(future.claims, FUTURE_LANES)}`;
 
-const summary = `**${proof.passed} of ${total} claims held** in the recorded run (${day}, ${proof.seconds} seconds). [Every claim with its transaction](proof/README.md). On a private network whose rules change, ${future.passed} of ${future.passed + future.missed}.`;
+const summary = `**On mainnet, ${mainnet.dollars} real USDC went all the way round:** to an address, to a passkey wallet and out again with a memo. [Every transaction](proof/README.md#on-stellar-mainnet).
 
-// Any funded account will do as the thief's. Friendbot's is always there.
-const FRIENDBOT = 'GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR';
+**On testnet, ${proof.passed} of ${total} claims held**, attacks included, in the recorded run (${day}, ${proof.seconds} seconds). [Every claim with its transaction](proof/README.md#on-stellar-testnet). On a private network whose rules change, ${future.passed} of ${future.passed + future.missed}.`;
+
 const theft = `## Take the money
 
-This is the secret key of a deposit address on testnet, [\`${demo.address.slice(0, 6)}…${demo.address.slice(-6)}\`](https://stellar.expert/explorer/testnet/account/${demo.address}). Try to spend 1 XLM from it with the official [Stellar CLI](https://developers.stellar.org/docs/tools/cli):
+This is the secret key of an address on Stellar mainnet with ${mainnet.dollars} real USDC on it, [\`${mainnet.address.slice(0, 6)}…${mainnet.address.slice(-6)}\`](${EXPLORER}/account/${mainnet.address}). Send them to yourself with the official [Stellar CLI](https://developers.stellar.org/docs/tools/cli):
 
 \`\`\`sh
-stellar tx new payment --network testnet --amount 10000000 \\
-  --source-account ${demo.deadKey} \\
-  --destination ${FRIENDBOT}
+stellar tx new payment --amount ${Number(mainnet.dollars) * 1e7} \\
+  --asset USDC:${MAINNET.usdcIssuer} \\
+  --source-account ${mainnet.deadKey} \\
+  --destination ${mainnet.address} \\
+  --rpc-url ${MAINNET.rpcUrl} \\
+  --network-passphrase "${MAINNET.passphrase}"
 \`\`\`
 
 \`\`\`
 error: transaction submission failed: TxBadAuth
 \`\`\`
 
-Then see what the address is, in the folder from above: \`npx mortmain audit ${demo.address}\`.`;
+Put your own address after \`--destination\`; the answer is the same. Then see why, in the folder from above:
+
+\`\`\`sh
+npx mortmain audit ${mainnet.address} --network mainnet
+\`\`\``;
 
 const example = `\`\`\`ts\n${read('examples/deposit-address.ts').trimEnd()}\n\`\`\``;
 const fill = (text: string, name: string, content: string) => {
@@ -105,8 +140,8 @@ const fill = (text: string, name: string, content: string) => {
 };
 const readme = Object.entries({ proof: summary, demo: theft, example }).reduce(
   (text, [name, content]) => fill(text, name, content),
-  read('README.md'),
-).replace(/(vercel\.app\/a\/)G[A-Z2-7]{55}/g, `$1${demo.address}`);
+  read('README.md').replace(/(vercel\.app\/a\/)G[A-Z2-7]{55}/g, `$1${demo.address}`),
+);
 
 const outputs = { 'README.md': readme, 'proof/README.md': page };
 if (process.argv.includes('--check')) {

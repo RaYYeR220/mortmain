@@ -1,6 +1,24 @@
 # Recorded proof
 
-A failure code such as `tx_bad_auth` is a pass: that action had to be refused, for exactly that reason. This page is generated from [`recorded.json`](recorded.json) and [`future.json`](future.json).
+A failure code such as `tx_bad_auth` is a pass: that action had to be refused, for exactly that reason. This page is generated from [`mainnet.json`](mainnet.json), [`recorded.json`](recorded.json) and [`future.json`](future.json).
+
+## On Stellar mainnet
+
+2 real USDC went all the way round on 2026-12-27, in one run of [`round-trip.ts`](../scripts/round-trip.ts). The passkey was made in software, and the part of the exchange was played by an account of ours.
+
+| Step | |
+|---|---|
+| A wallet is created whose only signer is a passkey | [transaction](https://stellar.expert/explorer/public/tx/f6773d8ca2ac9e1a5be77e85bb567f28e93930725f72cbd394ffa21dc3b38771) |
+| The address is born, and its key loses all power in the same transaction | [transaction](https://stellar.expert/explorer/public/tx/3b8e1440f64f40409c1f96d1cd8c1c56fe9757c1719a83697ea5ac975fe1a461) |
+| Its first renewal runs | [transaction](https://stellar.expert/explorer/public/tx/6d2acb806f1ec245b8985d685328c5af0c2148b18ebca9fb1de646342768203c) |
+| The dollars are bought on Stellar’s own exchange and arrive at the address | [transaction](https://stellar.expert/explorer/public/tx/062b5af02cf5ca11e80c6cdd6cbb02eefbd498bd6ae4e12c89a524498aba9deb) |
+| They are delivered to the wallet | [transaction](https://stellar.expert/explorer/public/tx/6ce2dbbd3d1dfe4b96b38869103f4fdc4acff9c271ed8e27b000a2f32110ca58) |
+| A courier is opened for the way back | [transaction](https://stellar.expert/explorer/public/tx/a852c74e2c5756504f33e0c80da5cf41895be4c41c8226570b48c92a6397cd1a) |
+| The passkey signs a payment to the courier | [transaction](https://stellar.expert/explorer/public/tx/5721e64a7e8560e7dc1b29d8d22b35e09f04b5e7171229b1f7a44095603daf90) |
+| The courier pays the other side, with the memo it asked for, and deletes itself | [transaction](https://stellar.expert/explorer/public/tx/bbab58909282fb92702fc59e499eb1a1ca8bac6d364fb7e7803dc1042b659974) |
+| The dollars go back to the address, for anybody to try to take | [transaction](https://stellar.expert/explorer/public/tx/9f83055848b4ee01eef75f1980d5f61fedf9bf635e0aa9742a6637ca387c790e) |
+
+Address [`GALCSAUGEK4DIYXJ5DBYNGACRYSC7JFTNWTXGC673JQZW4KHRMP2CJAW`](https://stellar.expert/explorer/public/account/GALCSAUGEK4DIYXJ5DBYNGACRYSC7JFTNWTXGC673JQZW4KHRMP2CJAW), wallet `CC7BJTELK3OGXN2ENA3KFP7YIAESGEEW2DNIPQJMZRYZY3GLUHOWBOJK`, forwarder `CCFN764XEEK7V4TGQMJ3FDD6F34I3HY3OTAJPN32AF24C5F4X2VIC3S2`. The code is the one that the proofs below are about.
 
 ## On Stellar testnet
 
