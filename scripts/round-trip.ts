@@ -1,16 +1,16 @@
-// Opens one address on the real 100-year schedule for a real passkey wallet and uses it in
-// both directions: money comes in, reaches the wallet, and one dollar goes out again with a
-// memo. Then leaves some USDC on the address and prints its secret key: publishing it is the point.
+// Opens one address on the real 100-year schedule for a real passkey wallet and sends the same
+// dollars all the way round: to the address, to the wallet, and out again with a memo. Then
+// leaves them on the address and prints its secret key: publishing it is the point.
 //   npx tsx scripts/round-trip.ts testnet
-//   PAYER_SECRET=S... PASSKEY_FILE=~/key.pem npx tsx scripts/round-trip.ts mainnet 5
+//   PAYER_SECRET=S... PASSKEY_FILE=~/key.pem npx tsx scripts/round-trip.ts mainnet 2
 import { generateKeyPairSync } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Asset, Keypair, Operation } from '@stellar/stellar-sdk';
-import { Client, MAINNET, TESTNET, audit, chainToJson, courierToJson, deliver, openAddress, openCourier, sweepAll, usdc, type Receipt } from 'mortmain-sdk';
+import { Client, MAINNET, TESTNET, audit, chainToJson, courierToJson, deliver, openAddress, openCourier, sweepAll, toDecimal, usdc, type Receipt } from 'mortmain-sdk';
 import { createPasskeyWallet } from '../prove/passkey.js';
 
-const [network = 'testnet', left = '1'] = process.argv.slice(2);
+const [network = 'testnet', dollars = '2'] = process.argv.slice(2);
 const real = network === 'mainnet';
 const client = new Client(real ? MAINNET : TESTNET);
 const { PAYER_SECRET, PASSKEY_FILE } = process.env;
@@ -19,20 +19,17 @@ const payer = PAYER_SECRET ? Keypair.fromSecret(PAYER_SECRET) : await client.thr
 const dollar = usdc(client.net);
 const transactions: Record<string, string> = {};
 
-function done(what: string, receipt: Receipt | undefined): void {
+async function done(what: string, receipt: Receipt | undefined): Promise<void> {
   if (!receipt?.ok) throw new Error(`${what}: ${receipt?.hash} ended as ${receipt?.code}`);
   transactions[what] = receipt.hash;
-  console.log(`${what}  ${receipt.hash}`);
+  console.log(`${what}  ${receipt.hash}  ${toDecimal((await client.account(payer.publicKey()))!.xlm)} XLM left`);
 }
-const buy = (destination: string, destAmount: string) => Operation.pathPaymentStrictReceive({
-  sendAsset: Asset.native(), sendMax: String(Number(destAmount) * (real ? 10 : 100)), destination, destAsset: dollar, destAmount,
-});
 
 // Everything that is needed to go on after a failure is written down before it is used.
 const passkey = generateKeyPairSync('ec', { namedCurve: 'P-256' });
 if (PASSKEY_FILE) writeFileSync(PASSKEY_FILE, passkey.privateKey.export({ type: 'pkcs8', format: 'pem' }), { flag: 'wx', mode: 0o600 });
 const wallet = await createPasskeyWallet(client, payer, passkey.privateKey);
-done('wallet', wallet.deployed);
+await done('wallet', wallet.deployed);
 
 const key = Keypair.random();
 console.log(`address ${key.publicKey()}, secret key ${key.secret()}`);
@@ -43,24 +40,29 @@ const { address, chain, receipts } = await openAddress(client, {
   key,
   onPlanned: (planned) => { if (real) writeFileSync('address.json', chainToJson(planned, client.net)); },
 });
-done('born', receipts[0]?.receipt);
-done('armed', receipts[1]?.receipt);
+await done('born', receipts[0]?.receipt);
+await done('armed', receipts[1]?.receipt);
 
-done('paid in', await client.send(payer, [Operation.changeTrust({ asset: dollar }), buy(address, '1')]));
-done('delivered', (await sweepAll(client, chain, payer))[0]?.receipt);
+await done('paid in', await client.send(payer, [
+  Operation.changeTrust({ asset: dollar }),
+  Operation.pathPaymentStrictReceive({
+    sendAsset: Asset.native(), sendMax: String(Number(dollars) * (real ? 10 : 100)), destination: address, destAsset: dollar, destAmount: dollars,
+  }),
+]));
+await done('delivered', (await sweepAll(client, chain, payer))[0]?.receipt);
 
 const { courier, receipt } = await openCourier(client, {
-  wallet: wallet.address, exchange: payer.publicKey(), asset: dollar, amount: 10_000_000n, memo: { type: 'text', value: '1048576' }, funder: payer,
+  wallet: wallet.address, exchange: payer.publicKey(), asset: dollar, amount: BigInt(Math.round(Number(dollars) * 1e7)), memo: { type: 'text', value: '1048576' }, funder: payer,
 });
 if (real) writeFileSync('courier.json', courierToJson(courier));
-done('courier opened', receipt);
-done('wallet pays', await wallet.pay(courier.input.address, dollar, 1));
+await done('courier opened', receipt);
+await done('wallet pays', await wallet.pay(courier.input.address, dollar, Number(dollars)));
 while ((await client.latestLedger()) < courier.opensAt) await sleep(1_000);
-done('paid out', await deliver(client, courier, payer));
+await done('paid out', await deliver(client, courier, payer));
 
-done('left there', await client.send(payer, [buy(address, left)]));
+await done('left there', await client.send(payer, [Operation.payment({ destination: address, asset: dollar, amount: dollars })]));
 const { verdict } = await audit(client, address);
 if (verdict !== 'sound') throw new Error(`The audit says ${verdict}.`);
-const result = { network, forwarder: client.net.forwarder, address, deadKey: key.secret(), wallet: wallet.address, left, transactions };
+const result = { network, forwarder: client.net.forwarder, address, deadKey: key.secret(), wallet: wallet.address, dollars, transactions };
 if (real) writeFileSync(new URL('../proof/mainnet.json', import.meta.url), `${JSON.stringify(result, null, 2)}\n`);
 console.log(result);

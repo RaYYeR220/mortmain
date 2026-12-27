@@ -1,5 +1,6 @@
-// Uploads artifacts/mortmain_forwarder.wasm, creates one forwarder from it and keeps
-// both in storage for 173 days. Anyone can extend that later.
+// Uploads artifacts/mortmain_forwarder.wasm and creates one forwarder from it. Mainnet keeps
+// both for 120 days by itself, testnet only for 7, so there this extends it to 173. Anyone
+// can extend it again later.
 // Testnet: npx tsx scripts/deploy.ts            (uses a throwaway friendbot account)
 // Mainnet: DEPLOYER_SECRET=S... npx tsx scripts/deploy.ts mainnet
 import { Keypair, Operation } from '@stellar/stellar-sdk';
@@ -12,7 +13,9 @@ if (!secret && client.net === MAINNET) throw new Error('Set DEPLOYER_SECRET to d
 const deployer = secret ? Keypair.fromSecret(secret) : await client.throwawayAccount();
 
 const forwarder = await createForwarder(client, deployer);
-await run(client, deployer, Operation.extendFootprintTtl({ extendTo: LIFE }), [instanceKey(forwarder), codeKey(toHex(codeHash))]);
+if (client.net === TESTNET) {
+  await run(client, deployer, Operation.extendFootprintTtl({ extendTo: LIFE }), [instanceKey(forwarder), codeKey(toHex(codeHash))]);
+}
 console.log(`network   ${client.net.name}`);
 console.log(`forwarder ${forwarder}`);
 console.log(`wasm hash ${toHex(codeHash)}`);
