@@ -13,7 +13,7 @@ export function Frame({ children }: { children: ReactNode }) {
       <a className="skip" href="#main">Skip to the page</a>
       <header className="nav wrap">
         <Link className="brand" href="/">
-          <img src="/favicon.svg" width="24" height="22" alt="" />
+          <img src="/mark.svg" width="30" height="16" alt="" />
           Mortmain
         </Link>
         <nav aria-label="Main">

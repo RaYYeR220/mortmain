@@ -3,7 +3,7 @@ import { Link } from 'wouter';
 import demo from '../../../../proof/demo.json';
 import type { Attempt, Theft as Kind } from '../engine/theft.js';
 import { Copy, Id } from '../ui/Id.js';
-import { amount } from '../ui/format.js';
+import { amount, toStroops } from '../ui/format.js';
 
 const THEFTS: { kind: Kind; label: string; signs: string }[] = [
   { kind: 'take', label: 'Send the money to me', signs: 'a payment of everything on the address' },
@@ -23,6 +23,13 @@ const tools = async () => {
   return { ...visitor, attempt, usdc, thief: () => Keypair.random().publicKey() };
 };
 
+/** Asked of Horizon directly, so that a visitor who only reads never downloads the SDK. */
+async function balanceNow(): Promise<bigint> {
+  const response = await fetch(`https://horizon-testnet.stellar.org/accounts/${demo.address}`);
+  const account: { balances: { asset_code?: string; balance: string }[] } = await response.json();
+  return toStroops(account.balances.find((held) => held.asset_code === 'USDC')?.balance ?? '') ?? 0n;
+}
+
 interface Tried extends Attempt {
   kind: Kind;
   seconds: number;
@@ -41,8 +48,8 @@ export function Theft() {
     setHeld(await client.balance(demo.address, usdc(client.net)));
   }, []);
   useEffect(() => {
-    readBalance().catch(() => {}); // The balance is a detail. The theft reports its own problems.
-  }, [readBalance]);
+    balanceNow().then(setHeld, () => {}); // The balance is a detail. The theft reports its own problems.
+  }, []);
 
   const run = async (what: 'theft' | 'top-up', work: () => Promise<void>) => {
     setBusy(what);
@@ -74,7 +81,7 @@ export function Theft() {
   return (
     <section className="wrap section theft" id="steal" aria-labelledby="steal-title">
       <div>
-        <h2 id="steal-title">Steal it</h2>
+        <h2 id="steal-title">Take the money</h2>
         <p className="lead">This is the real private key of a live testnet address. Pick a way to rob it. Your browser signs with the key and sends it to the network.</p>
         <dl className="facts">
           <div><dt>Private key, public on purpose</dt><dd className="mono wrap-anywhere">{demo.deadKey} <Copy text={demo.deadKey} /></dd></div>
@@ -88,7 +95,7 @@ export function Theft() {
           </p>
         )}
       </div>
-      <div className="panel">
+      <div className="panel" onPointerEnter={tools} onFocus={tools}>
         <fieldset disabled={!!busy}>
           <legend>How do you want to do it?</legend>
           {THEFTS.map((theft) => (
@@ -110,6 +117,7 @@ export function Theft() {
               <p><Copy text={tried.xdr} label="Copy the signed transaction" /> and send it yourself, for example from <a href="https://lab.stellar.org/transaction/submit">Stellar Lab</a>.</p>
             </>
           )}
+          {!tried && !busy && !problem && <p className="muted">What the network says appears here. It is the real one, not a replay.</p>}
           {problem && <p className="problem">{problem}</p>}
         </div>
       </div>
