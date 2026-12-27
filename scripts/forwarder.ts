@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { Address, Operation, SorobanDataBuilder, TransactionBuilder, hash, type Keypair, type xdr } from '@stellar/stellar-sdk';
-import type { Client } from 'mortmain-sdk';
+import { codeKey, toHex, type Client } from 'mortmain-sdk';
 
 const wasm = readFileSync(new URL('../artifacts/mortmain_forwarder.wasm', import.meta.url));
 export const codeHash = hash(wasm);
@@ -19,9 +19,10 @@ export async function run(client: Client, payer: Keypair, op: xdr.Operation, foo
   return receipt;
 }
 
-/** Uploads the committed wasm and creates a forwarder from it. Returns its contract id. */
+/** Uploads the committed wasm, unless the network has it already, and creates a forwarder from it. Returns its contract id. */
 export async function createForwarder(client: Client, deployer: Keypair): Promise<string> {
-  await run(client, deployer, Operation.uploadContractWasm({ wasm }));
+  const { entries } = await client.rpc.getLedgerEntries(codeKey(toHex(codeHash)));
+  if (entries.length === 0) await run(client, deployer, Operation.uploadContractWasm({ wasm }));
   const address = new Address(deployer.publicKey());
   // The salt is the code hash, so a deployer can only ever make one forwarder per build.
   const created = await run(client, deployer, Operation.createCustomContract({ address, wasmHash: codeHash, salt: codeHash }));
