@@ -106,7 +106,7 @@ const fill = (text: string, name: string, content: string) => {
 const readme = Object.entries({ proof: summary, demo: theft, example }).reduce(
   (text, [name, content]) => fill(text, name, content),
   read('README.md'),
-);
+).replace(/(vercel\.app\/a\/)G[A-Z2-7]{55}/g, `$1${demo.address}`);
 
 const outputs = { 'README.md': readme, 'proof/README.md': page };
 if (process.argv.includes('--check')) {

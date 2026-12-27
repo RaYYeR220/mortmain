@@ -1,5 +1,7 @@
 # Mortmain
 
+![A road of 456 discs, one for each renewal, from today to August 2126](apps/web/public/og.png)
+
 **A deposit address for a passkey wallet that no one holds the key to. It is built to run for 100 years, and an exchange can pay it like any other account.**
 
 An exchange can only withdraw to a classic Stellar account, a `G…` address. A passkey wallet is a contract, a `C…` address. So the person with the safest and simplest wallet on Stellar cannot withdraw to it.
@@ -15,6 +17,13 @@ Every known way around this has a catch: the address expires, or everybody's mon
 <!-- proof -->
 **63 of 63 claims held** in the recorded run (2026-12-27, 95 seconds). [Every claim with its transaction](proof/README.md). On a private network whose rules change, 27 of 27.
 <!-- /proof -->
+
+## Check it in five minutes
+
+1. **Steal the money.** Open [usemortmain.vercel.app](https://usemortmain.vercel.app/#steal). The private key of a live address is on the page. Your browser signs with it and sends the theft to the network, which answers `tx_bad_auth`.
+2. **Take the whole trip.** [Make a wallet with a passkey](https://usemortmain.vercel.app/app), give it an address, let a test exchange pay it, deliver the money, send some back with a memo. About two minutes, no sign-up, nothing to pay.
+3. **See why it holds.** [The audit](https://usemortmain.vercel.app/a/GARYWCL7GPCYJCRTDT5QU3PXFE3DYVTT64C2HA77FZN7L65WKV7D7EEW) works out all 456 renewals from public data and compares them with the network. Press "Renew too early" to be refused.
+4. **Run the proof** below, or read [the last recorded one](proof/README.md).
 
 ## Run it
 
