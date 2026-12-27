@@ -26,7 +26,7 @@ export const buyDollars = (destination: string, destAmount: string): xdr.Operati
     destAmount,
   });
 
-export const topUp = async (address: string): Promise<Receipt> => client.send(await visitor(), [buyDollars(address, '25')]);
+export const topUp = async (address: string): Promise<Receipt[]> => [await client.send(await visitor(), [buyDollars(address, '25')])];
 
 async function chainOf(address: string) {
   const chain = await loadChain(client, address);

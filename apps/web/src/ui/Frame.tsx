@@ -26,7 +26,7 @@ export function Frame({ children }: { children: ReactNode }) {
       <main id="main">{children}</main>
       <footer className="foot">
         <div className="wrap">
-          <p>Stellar testnet. No real money is involved anywhere on this site.</p>
+          <p>The address on the front page is on Stellar mainnet and holds real money. The trip runs on testnet, where money is free.</p>
           <p>
             <a href={`${REPO}/blob/main/SPEC.md`}>Specification</a>
             <a href={`${REPO}/blob/main/SECURITY.md`}>Security</a>

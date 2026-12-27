@@ -5,7 +5,7 @@ import { useLocation } from 'wouter';
 import demo from '../../../../proof/demo.json';
 import { explain } from '../engine/journey.js';
 import { homeOf } from '../engine/networks.js';
-import { deliver, renewEarly, renewNow } from '../engine/visitor.js';
+import { deliver, renewEarly, renewNow, topUp } from '../engine/visitor.js';
 import { Id, WithIds } from '../ui/Id.js';
 import { amount, dateOf, dayOf, short } from '../ui/format.js';
 import { OnNetwork, REPO, txUrl } from '../ui/links.js';
@@ -86,7 +86,7 @@ function ByHand({ address, waiting }: { address: string; waiting: Seen['waiting'
 }
 
 function Actions({ address, seen, onDone }: { address: string; seen: Seen; onDone: () => Promise<void> }) {
-  const [busy, setBusy] = useState<'deliver' | 'renew'>();
+  const [busy, setBusy] = useState<'deliver' | 'renew' | 'top-up'>();
   const [receipts, setReceipts] = useState<Receipt[]>();
   const [problem, setProblem] = useState<string>();
   const [renewable, setRenewable] = useState(false);
@@ -96,7 +96,7 @@ function Actions({ address, seen, onDone }: { address: string; seen: Seen; onDon
     renewalOpen(client, address, report.ledger).then(setRenewable, () => setRenewable(false));
   }, [client, address, report]);
 
-  const press = async (what: 'deliver' | 'renew', work: (address: string) => Promise<Receipt[]>) => {
+  const press = async (what: 'deliver' | 'renew' | 'top-up', work: (address: string) => Promise<Receipt[]>) => {
     setBusy(what);
     setProblem(undefined);
     setReceipts(undefined);
@@ -121,6 +121,9 @@ function Actions({ address, seen, onDone }: { address: string; seen: Seen; onDon
         <button type="button" className="button quiet" disabled={!!busy || (!renewable && next === undefined)} onClick={() => press('renew', renewable ? renewNow : renewEarly)}>
           {busy === 'renew' ? 'Asking the network…' : renewable ? 'Renew' : 'Renew too early'}
         </button>
+        {address === demo.address && waiting.length === 0 && (
+          <button type="button" className="text" disabled={!!busy} onClick={() => press('top-up', topUp)}>{busy === 'top-up' ? 'Buying dollars…' : 'Put 25 USDC back'}</button>
+        )}
       </p>
       {!renewable && next !== undefined && next > report.ledger && <p className="muted">The next renewal opens around {dayOf(dateOf(next, report.ledger))}. Before that the network refuses it, which you can try.</p>}
       <div role="status">

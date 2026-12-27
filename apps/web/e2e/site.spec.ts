@@ -1,5 +1,6 @@
 import { expect, test as base, type Page } from '@playwright/test';
 import demo from '../../../proof/demo.json' with { type: 'json' };
+import mainnet from '../../../proof/mainnet.json' with { type: 'json' };
 
 /** Every page gets a fingerprint reader that always says yes, and may not log an error. */
 const test = base.extend({
@@ -89,6 +90,14 @@ test('checks any address and says what is wrong with a bad one', async ({ page }
   await expect(page.getByRole('alert').last()).toContainText('That is a wallet');
 });
 
+test('the address with real money passes its audit, and the page does not pretend it can pay', async ({ page }) => {
+  await page.goto(`/a/${mainnet.address}`);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Sound on mainnet');
+  await expect(page.getByText('Holds', { exact: true })).toHaveCount(12);
+  await expect(page.getByText(`npx mortmain sweep ${mainnet.address} --network mainnet`)).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Deliver/ })).toHaveCount(0);
+});
+
 test('a payment nobody can sign for is explained, not hidden', async ({ page }) => {
   await page.goto('/app');
   await page.getByLabel(/^Or paste the address/).fill(demo.address);
@@ -106,7 +115,7 @@ test('the road of renewals can be read with the keyboard', async ({ page }) => {
 
 test('nothing is wider than a phone', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const path of ['/', '/app', '/a', `/a/${demo.address}`, '/nowhere']) {
+  for (const path of ['/', '/app', '/a', `/a/${demo.address}`, `/a/${mainnet.address}`, '/nowhere']) {
     await page.goto(path);
     await expect(page.getByRole('heading', { level: 1 })).not.toHaveText('Checking…');
     expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(390);

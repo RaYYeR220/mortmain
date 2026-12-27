@@ -73,7 +73,7 @@ export function Hero() {
           <Link className="button" href="/app">Get your address</Link>
           <a className="text" href="#steal">Here is the key. Take the money.</a>
         </p>
-        <p className="proof">Live on Stellar testnet · no server, no operator</p>
+        <p className="proof">Live on Stellar mainnet · no server, no operator</p>
       </div>
       <div className="label" ref={label} aria-hidden="true"><b /><span /></div>
       <div className="end" ref={end} aria-hidden="true">{opens(LAST)}</div>

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'wouter';
-import demo from '../../../../proof/demo.json';
+import bait from '../../../../proof/mainnet.json';
 import type { Attempt, Theft as Kind } from '../engine/theft.js';
 import { Copy, Id } from '../ui/Id.js';
+import { OnNetwork } from '../ui/links.js';
 import { amount, toStroops } from '../ui/format.js';
 
 const THEFTS: { kind: Kind; label: string; signs: string }[] = [
@@ -14,18 +15,17 @@ const THEFTS: { kind: Kind; label: string; signs: string }[] = [
 
 /** Everything here needs the Stellar SDK, which arrives with the first use. */
 const tools = async () => {
-  const [{ Keypair }, { attempt }, visitor, { usdc }] = await Promise.all([
+  const [{ Keypair }, { attempt }, { Client, MAINNET, usdc }] = await Promise.all([
     import('@stellar/stellar-sdk'),
     import('../engine/theft.js'),
-    import('../engine/visitor.js'),
     import('mortmain-sdk'),
   ]);
-  return { ...visitor, attempt, usdc, thief: () => Keypair.random().publicKey() };
+  return { client: new Client(MAINNET), attempt, usdc, thief: () => Keypair.random().publicKey() };
 };
 
 /** Asked of Horizon directly, so that a visitor who only reads never downloads the SDK. */
 async function balanceNow(): Promise<bigint> {
-  const response = await fetch(`https://horizon-testnet.stellar.org/accounts/${demo.address}`);
+  const response = await fetch(`https://horizon.stellar.org/accounts/${bait.address}`);
   const account: { balances: { asset_code?: string; balance: string }[] } = await response.json();
   return toStroops(account.balances.find((held) => held.asset_code === 'USDC')?.balance ?? '') ?? 0n;
 }
@@ -35,68 +35,53 @@ interface Tried extends Attempt {
   seconds: number;
 }
 
-/** The published key of a live address, and four real ways to steal with it. */
+/** The published key of a live address with real money on it, and four real ways to steal with it. */
 export function Theft() {
   const [kind, setKind] = useState<Kind>('take');
   const [held, setHeld] = useState<bigint>();
-  const [busy, setBusy] = useState<'theft' | 'top-up'>();
+  const [busy, setBusy] = useState(false);
   const [tried, setTried] = useState<Tried>();
   const [problem, setProblem] = useState<string>();
 
   const readBalance = useCallback(async () => {
     const { client, usdc } = await tools();
-    setHeld(await client.balance(demo.address, usdc(client.net)));
+    setHeld(await client.balance(bait.address, usdc(client.net)));
   }, []);
   useEffect(() => {
     balanceNow().then(setHeld, () => {}); // The balance is a detail. The theft reports its own problems.
   }, []);
 
-  const run = async (what: 'theft' | 'top-up', work: () => Promise<void>) => {
-    setBusy(what);
+  const steal = async () => {
+    setBusy(true);
     setProblem(undefined);
     try {
-      await work();
-      await readBalance();
-    } catch (error) {
-      setProblem(error instanceof Error ? error.message : 'Stellar testnet did not answer. Try again.');
-    }
-    setBusy(undefined);
-  };
-
-  const steal = () =>
-    run('theft', async () => {
       const { attempt, client, thief } = await tools();
       const started = performance.now();
-      const result = await attempt(client, kind, { deadKey: demo.deadKey, thief: thief() });
+      const result = await attempt(client, kind, { deadKey: bait.deadKey, thief: thief() });
       setTried({ ...result, kind, seconds: (performance.now() - started) / 1000 });
-    });
-
-  const refill = () =>
-    run('top-up', async () => {
-      const { topUp } = await tools();
-      const { ok, code } = await topUp(demo.address);
-      if (!ok) setProblem(`Nobody sells testnet dollars right now (${code}). The key still opens nothing.`);
-    });
+      await readBalance();
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : 'Stellar did not answer. Try again.');
+    }
+    setBusy(false);
+  };
 
   return (
     <section className="wrap section theft" id="steal" aria-labelledby="steal-title">
       <div>
         <h2 id="steal-title">Take the money</h2>
-        <p className="lead">This is the real private key of a live testnet address. Pick a way to rob it. Your browser signs with the key and sends it to the network.</p>
+        <p className="lead">This is the real private key of an address with real dollars on it, on Stellar mainnet. Pick a way to rob it. Your browser signs with the key and sends it to the network. Whatever you get is yours.</p>
         <dl className="facts">
-          <div><dt>Private key, public on purpose</dt><dd className="mono wrap-anywhere">{demo.deadKey} <Copy text={demo.deadKey} /></dd></div>
-          <div><dt>Address</dt><dd><Id id={demo.address} /></dd></div>
+          <div><dt>Private key, public on purpose</dt><dd className="mono wrap-anywhere">{bait.deadKey} <Copy text={bait.deadKey} /></dd></div>
+          <div><dt>Address</dt><dd><OnNetwork value="mainnet"><Id id={bait.address} /></OnNetwork></dd></div>
           <div><dt>On it now</dt><dd aria-live="polite" data-testid="held">{held === undefined ? '…' : `${amount(held)} USDC`}</dd></div>
         </dl>
         {held === 0n && (
-          <p className="note">
-            Somebody pressed deliver, so the money went to its wallet, the only place it can go.{' '}
-            <button type="button" className="text" disabled={!!busy} onClick={refill}>{busy === 'top-up' ? 'Buying dollars…' : 'Put 25 USDC back'}</button>
-          </p>
+          <p className="note">Somebody had the money delivered, so it went to its wallet, the only place it can go. The key is as useless as before: try it.</p>
         )}
       </div>
       <div className="panel" onPointerEnter={tools} onFocus={tools}>
-        <fieldset disabled={!!busy}>
+        <fieldset disabled={busy}>
           <legend>How do you want to do it?</legend>
           {THEFTS.map((theft) => (
             <label key={theft.kind} className="choice">
@@ -105,7 +90,7 @@ export function Theft() {
             </label>
           ))}
         </fieldset>
-        <button type="button" className="button" disabled={!!busy} onClick={steal}>{busy === 'theft' ? 'Asking the network…' : 'Try it'}</button>
+        <button type="button" className="button" disabled={busy} onClick={steal}>{busy ? 'Asking the network…' : 'Try it'}</button>
         <div className="answer" role="status" data-testid="answer">
           {tried && !busy && (
             <>
@@ -121,7 +106,7 @@ export function Theft() {
           {problem && <p className="problem">{problem}</p>}
         </div>
       </div>
-      <p className="after">Then see why: <Link href={`/a/${demo.address}`}>everything this address can ever do</Link>.</p>
+      <p className="after">Then see why: <Link href={`/a/${bait.address}`}>everything this address can ever do</Link>.</p>
     </section>
   );
 }
