@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "description": "Keyless Stellar deposit addresses that deliver to one wallet",
   "license": "MIT",
+  "homepage": "https://usemortmain.vercel.app",
   "type": "module",
   "repository": { "type": "git", "url": "git+https://github.com/RaYYeR220/mortmain.git", "directory": "packages/sdk" },
   "sideEffects": false,
