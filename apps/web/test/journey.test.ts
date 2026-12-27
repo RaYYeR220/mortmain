@@ -101,6 +101,12 @@ describe('when a step fails', () => {
     expect(explain(new Error('That address is not allowed to hold USDC.'))).toBe('That address is not allowed to hold USDC.');
   });
 
+  it('explains a network that has no time', () => {
+    for (const problem of ['Failed to fetch', 'preflight queue full; retry later']) {
+      expect(explain(new Error(problem))).toBe('Stellar testnet did not answer. Nothing is lost, try again.');
+    }
+  });
+
   it('refuses to pay from a wallet it has no passkey for', async () => {
     const ops = network();
     const journey = new Journey(ops, memory());

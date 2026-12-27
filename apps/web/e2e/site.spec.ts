@@ -72,6 +72,21 @@ test('money an exchange cannot take comes back', async ({ page }) => {
   await expect(page.getByTestId('at-wallet')).toContainText('25');
 });
 
+test('a server that is busy for a moment is asked again', async ({ page }) => {
+  let refused = 0;
+  await page.route('https://soroban-testnet.stellar.org/**', async (route) => {
+    const { id, method } = route.request().postDataJSON() ?? {};
+    if (method !== 'simulateTransaction' || refused === 2) return route.fallback();
+    refused += 1;
+    const error = { code: -32004, message: 'preflight queue full; retry later' };
+    await route.fulfill({ json: { jsonrpc: '2.0', id, error }, headers: { 'access-control-allow-origin': '*' } });
+  });
+  await page.goto('/app');
+  await press(page, 'Create one with a passkey');
+  await expect(page.getByRole('button', { name: 'Open the address' })).toBeVisible();
+  expect(refused).toBe(2);
+});
+
 test('checks any address and says what is wrong with a bad one', async ({ page }) => {
   await page.goto(`/a/${demo.address}`);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Sound on testnet');

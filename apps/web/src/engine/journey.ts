@@ -105,7 +105,7 @@ export function explain(error: unknown): string {
   if (name === 'NotAllowedError' || /timed out or was not allowed/i.test(message)) {
     return 'The passkey prompt was closed before it finished. Nothing was sent.';
   }
-  if (/failed to fetch|networkerror|load failed/i.test(message)) {
+  if (/failed to fetch|networkerror|load failed|retry later/i.test(message)) {
     return 'Stellar testnet did not answer. Nothing is lost, try again.';
   }
   return message || 'Something went wrong. Nothing is lost, try again.';
