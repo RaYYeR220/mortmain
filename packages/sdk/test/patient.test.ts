@@ -7,12 +7,14 @@ afterEach(() => { vi.useRealTimers(); });
 
 const BUSY = { error: 'preflight queue full; retry later' };
 const TOO_MANY = new Error('Request failed with status code 429');
+/** The other way a server says that it is busy. The SDK throws it as it came, and it is no Error. */
+const REPORTED = { code: -32004, message: 'preflight queue full; retry later' };
 
 /** Simulates on a server that gives these answers in turn, the last one for ever. */
 async function ask(...answers: object[]) {
   const simulateTransaction = vi.fn(async () => {
     const answer = answers.length > 1 ? answers.shift()! : answers[0]!;
-    if (answer instanceof Error) throw answer;
+    if (answer instanceof Error || 'code' in answer) throw answer;
     return answer;
   });
   const server = patient(patient({ simulateTransaction } as unknown as rpc.Server));
@@ -35,6 +37,13 @@ it('does not repeat a transaction that would really fail', async () => {
 it('gives up on a server that stays busy, and says why', async () => {
   expect(await ask(BUSY)).toEqual({ outcome: BUSY, calls: 6 });
   expect(await ask(TOO_MANY)).toEqual({ outcome: TOO_MANY, calls: 6 });
+});
+
+it('understands a report that is not an Error, and passes it on as one', async () => {
+  expect(await ask(REPORTED, REPORTED, { result: 1 })).toEqual({ outcome: { result: 1 }, calls: 3 });
+  expect(await ask(REPORTED)).toEqual({ outcome: new Error(REPORTED.message), calls: 6 });
+  const wrong = { code: -32602, message: 'invalid parameters' };
+  expect(await ask(wrong)).toEqual({ outcome: new Error(wrong.message), calls: 1 });
 });
 
 /** One address with several machines behind it. Each question gets the next answer, the last one for ever. */

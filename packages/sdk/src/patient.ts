@@ -11,6 +11,10 @@ const LAST_WAIT = 8_000;
 
 const isBusy = (problem: string) => /retry later|status code (429|50[234])/.test(problem);
 
+/** The SDK throws what a server reports as it came: `{ code, message }`, which is no Error and prints as nothing. */
+const toError = (problem: unknown): Error =>
+  problem instanceof Error ? problem : new Error((problem as { message?: string } | undefined)?.message ?? String(problem));
+
 /** For each server, the last ledger that is known to hold one of our transactions. */
 const settled = new Map<string, number>();
 
@@ -28,8 +32,9 @@ function again<Question extends unknown[], Answer extends { latestLedger: number
       try {
         const answer = await ask.apply(this, question);
         if (wait > LAST_WAIT || !(useless(answer) || isBehind(this, answer))) return answer;
-      } catch (error) {
-        if (wait > LAST_WAIT || !isBusy(String(error))) throw error;
+      } catch (problem) {
+        const error = toError(problem);
+        if (wait > LAST_WAIT || !isBusy(error.message)) throw error;
       }
       await new Promise((resolve) => setTimeout(resolve, wait));
     }
@@ -39,7 +44,7 @@ function again<Question extends unknown[], Answer extends { latestLedger: number
 /**
  * Makes a server object cope with two habits of public servers.
  *
- * A busy one reports that in the place of a simulation's result, so it looks as if the
+ * A busy one may report that in the place of a simulation's result, so it looks as if the
  * transaction itself had failed. And one address is often many machines, some of them a
  * ledger behind the others: on mainnet about every tenth answer does not know yet what
  * was just paid or created. Both kinds of answer are asked for again.
