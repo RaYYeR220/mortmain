@@ -1,6 +1,9 @@
-import type { Asset, Keypair } from '@stellar/stellar-sdk';
+import { rpc, type Asset, type Keypair } from '@stellar/stellar-sdk';
 import { LocalStorageAdapter, SmartAccountKit, type TransactionResult } from 'smart-account-kit';
-import type { Network, Receipt } from 'mortmain-sdk';
+import { patient, type Network, type Receipt } from 'mortmain-sdk';
+
+// The kit makes servers of its own.
+patient(rpc.Server.prototype);
 
 /** OpenZeppelin smart account v0.8.0 and its passkey verifier, as the kit deploys them on testnet. */
 const ACCOUNT_CODE = 'c514d35ea67eaea9bfc1fb3327854c0c06111bc1ddebd4fe217c504c1004b9e1';

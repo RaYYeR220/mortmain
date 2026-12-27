@@ -84,7 +84,7 @@ test('checks any address and says what is wrong with a bad one', async ({ page }
 
   await page.goto('/a/nonsense');
   await expect(page.getByRole('alert')).toContainText('not a deposit address');
-  await page.getByLabel('Deposit address on testnet').fill(demo.wallet);
+  await page.getByLabel('Deposit address').fill(demo.wallet);
   await press(page, 'Check it');
   await expect(page.getByRole('alert').last()).toContainText('That is a wallet');
 });
@@ -95,6 +95,13 @@ test('a payment nobody can sign for is explained, not hidden', async ({ page }) 
   await press(page, 'Use it');
   await expect(page.getByRole('alert')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Create one with a passkey' })).toBeEnabled();
+});
+
+test('the road of renewals can be read with the keyboard', async ({ page }) => {
+  await page.goto('/');
+  const road = page.getByRole('slider', { name: 'Renewals of the address below' });
+  await road.press('End');
+  await expect(road).toHaveAttribute('aria-valuetext', 'Renewal 455 opens around August 2126');
 });
 
 test('nothing is wider than a phone', async ({ page }) => {
