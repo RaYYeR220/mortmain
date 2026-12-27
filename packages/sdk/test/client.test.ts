@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Account, FeeBumpTransaction, Keypair, SorobanDataBuilder, nativeToScVal, rpc, xdr } from '@stellar/stellar-sdk';
+import { Account, Address, FeeBumpTransaction, Keypair, SorobanDataBuilder, nativeToScVal, rpc, xdr } from '@stellar/stellar-sdk';
 import { Client } from '../src/client.js';
 import { TESTNET } from '../src/network.js';
 import { buildArmTx, deriveChain } from '../src/derive.js';
@@ -183,6 +183,53 @@ describe('sponsor', () => {
     const { armTx, signerTx } = chain.links[1]!;
     for (const tx of [armTx, signerTx!]) await client.sponsor(tx, Keypair.random());
     expect(fees.map(Number)).toEqual([armFee(2) + 20_000, 10_000 * (signerTx!.operations.length + 1)]);
+  });
+});
+
+describe('relay', () => {
+  const entry = (credentials: xdr.SorobanCredentials) => new xdr.SorobanAuthorizationEntry({
+    credentials,
+    rootInvocation: new xdr.SorobanAuthorizedInvocation({
+      function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(call),
+      subInvocations: [],
+    }),
+  });
+  const call = new xdr.InvokeContractArgs({ contractAddress: new Address(USDC_ID).toScAddress(), functionName: 'transfer', args: [] });
+  const func = xdr.HostFunction.hostFunctionTypeInvokeContract(call);
+  const payers = entry(xdr.SorobanCredentials.sorobanCredentialsSourceAccount());
+  const wallets = entry(xdr.SorobanCredentials.sorobanCredentialsAddress(new xdr.SorobanAddressCredentials({
+    address: new Address(WALLET).toScAddress(), nonce: 1n, signatureExpirationLedger: LATER, signature: xdr.ScVal.scvVoid(),
+  })));
+
+  /** Relays a call with the signatures it came with, on a network that says whose it needs. */
+  async function relayed(given: xdr.SorobanAuthorizationEntry[], needed: xdr.SorobanAuthorizationEntry[]) {
+    const client = new Client(net);
+    const payer = Keypair.random();
+    let sent = 0;
+    Object.assign(client, {
+      rpc: {
+        getAccount: async () => new Account(payer.publicKey(), '1'),
+        simulateTransaction: async () => ({
+          _parsed: true, latestLedger: NOW, events: [], minResourceFee: '100', transactionData: new SorobanDataBuilder(),
+          result: { auth: needed, retval: xdr.ScVal.scvVoid() },
+        }),
+      },
+      submit: async () => (sent++, { ok: true, hash: 'sent' }),
+    });
+    const { code } = await client.relay(payer, func, given);
+    return { code, sent };
+  }
+
+  it('sends what the wallet signed', async () => {
+    expect(await relayed([wallets], [wallets])).toEqual({ code: undefined, sent: 1 });
+  });
+
+  it('never lets the payer sign for more than the fee', async () => {
+    const refused = { code: 'asks_for_a_signature', sent: 0 };
+    expect(await relayed([payers], [payers])).toEqual(refused);
+    expect(await relayed([wallets, payers], [])).toEqual(refused);
+    expect(await relayed([], [payers])).toEqual(refused);
+    expect(await relayed([], [wallets])).toEqual(refused);
   });
 });
 

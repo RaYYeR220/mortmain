@@ -253,7 +253,10 @@ export class Client {
 
   /** Sends a call that everybody it needs has signed for already, such as a smart wallet. `payer` only pays. */
   async relay(payer: Keypair, func: xdr.HostFunction, auth: xdr.SorobanAuthorizationEntry[]): Promise<Receipt> {
-    return this.prepareAndSubmit(payer, Operation.invokeHostFunction({ func, auth }));
+    // A transaction's signature also gives the consent of its source, so nothing here may ask for the payer's.
+    const payers = auth.some(({ credentials }) => credentials.type === 'sorobanCredentialsSourceAccount');
+    if (payers) return { ok: false, hash: '', code: 'asks_for_a_signature' };
+    return this.prepareAndSubmit(payer, Operation.invokeHostFunction({ func, auth }), { allowAuth: auth.length > 0 });
   }
 
   /**
