@@ -164,7 +164,7 @@ Their overview of the options names the main concern about such addresses: ["Tru
 ## What is real and what is not
 
 - **On mainnet there is one address, opened by us.** It made the whole trip once, with 2 real USDC. Nobody else has used it with real money yet.
-- **Everything else runs on testnet**, the attacks and the site's trip included, because it takes many accounts and money should be free there. It is the same contract, byte for byte, and nothing is mocked.
+- **Everything else runs on testnet**, the site's trip and the attacks of `npm run prove` included, because it takes many accounts and money should be free there. It is the same contract, byte for byte, and nothing is mocked.
 - The testnet dollars are Circle's testnet USDC, bought on the testnet exchange. If none are for sale that day, the proof says so and makes its own token.
 - The wallet in the round trip is an [OpenZeppelin smart account](https://github.com/OpenZeppelin/stellar-contracts), signed for by a passkey. In the proof the passkey is made in software.
 - **The "exchange" is an ordinary account of ours**, on both networks. No real exchange took part.
