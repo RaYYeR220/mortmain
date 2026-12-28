@@ -43,7 +43,7 @@ An address is meant to outlive today's network settings, and testnet does not ch
 <!-- demo -->
 ## Take the money
 
-This is the secret key of an address on Stellar mainnet with 2 real USDC on it, [`GALCSA…P2CJAW`](https://stellar.expert/explorer/public/account/GALCSAUGEK4DIYXJ5DBYNGACRYSC7JFTNWTXGC673JQZW4KHRMP2CJAW). Send them to yourself with the official [Stellar CLI](https://developers.stellar.org/docs/tools/cli):
+This is the secret key of an address on Stellar mainnet with 2 real USDC on it, [`GALCSA…P2CJAW`](https://stellar.expert/explorer/public/account/GALCSAUGEK4DIYXJ5DBYNGACRYSC7JFTNWTXGC673JQZW4KHRMP2CJAW). It is published on purpose and gives nothing away: [the transaction that created the address](https://stellar.expert/explorer/public/tx/3b8e1440f64f40409c1f96d1cd8c1c56fe9757c1719a83697ea5ac975fe1a461) set the weight of this key to 0. Send the money to yourself with the official [Stellar CLI](https://developers.stellar.org/docs/tools/cli):
 
 ```sh
 stellar tx new payment --amount 20000000 \

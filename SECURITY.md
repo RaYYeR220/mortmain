@@ -16,6 +16,12 @@ To report a problem, open a private security advisory on this repository.
 | The issuer of a token | freeze or claw back, if the asset allows it | |
 | Holder of the recovery key, if one was set up | take over after `gap` ledgers without activity | act before that |
 
+## The two secret keys in this repository
+
+They are here on purpose, and there are no others. One belongs to the mainnet address on the front page (`proof/mainnet.json`), one to its twin on testnet (`proof/demo.json`). Each lost its power in the transaction that created its address, so there is nothing left to leak, and everybody can check it: `mortmain audit` reads the weight of the key from the network.
+
+Do not use either key for anything else. On any other network it is an ordinary key that everybody knows. And money sent to these two addresses goes to our wallets, not to yours.
+
 ## Attacks that were tried
 
 Every line is run live by `npm run prove`.

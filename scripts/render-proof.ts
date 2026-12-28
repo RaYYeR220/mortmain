@@ -110,7 +110,7 @@ const summary = `**On mainnet, ${mainnet.dollars} real USDC went all the way rou
 
 const theft = `## Take the money
 
-This is the secret key of an address on Stellar mainnet with ${mainnet.dollars} real USDC on it, [\`${mainnet.address.slice(0, 6)}…${mainnet.address.slice(-6)}\`](${EXPLORER}/account/${mainnet.address}). Send them to yourself with the official [Stellar CLI](https://developers.stellar.org/docs/tools/cli):
+This is the secret key of an address on Stellar mainnet with ${mainnet.dollars} real USDC on it, [\`${mainnet.address.slice(0, 6)}…${mainnet.address.slice(-6)}\`](${EXPLORER}/account/${mainnet.address}). It is published on purpose and gives nothing away: [the transaction that created the address](${EXPLORER}/tx/${mainnet.transactions.born}) set the weight of this key to 0. Send the money to yourself with the official [Stellar CLI](https://developers.stellar.org/docs/tools/cli):
 
 \`\`\`sh
 stellar tx new payment --amount ${Number(mainnet.dollars) * 1e7} \\
