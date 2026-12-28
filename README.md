@@ -126,7 +126,14 @@ flowchart LR
 2. **It still can do one thing.** An account may name a transaction in advance by its hash and accept it later without a signature. The birth transaction names exactly two: the first renewal and the link after it.
 3. **A renewal** gives the forwarder contract an allowance over the address. Stellar allowances end after 180 days at most, so each link also names the next one. 456 links, one every 80 days, make 100 years.
 4. **Nobody has to store anything.** All 456 links follow from public data on the ledger. Anyone can recompute them, submit the one that is due, and check that nothing else was ever allowed.
-5. **The forwarder** knows one wallet for each address and can never be told another.
+5. **The forwarder** knows one wallet for each address and can never be told another. Nobody can upgrade it.
+
+GitHub [built the contract from this source](https://github.com/RaYYeR220/mortmain/releases) and signed the result (SEP-55). It is the code on mainnet and on testnet, byte for byte. To check the signature:
+
+```sh
+gh attestation verify artifacts/mortmain_forwarder.wasm \
+  --repo RaYYeR220/mortmain --signer-repo stellar-expert/soroban-build-workflow
+```
 
 **Who presses the buttons?** Normally the maker of the wallet, who runs `mortmain keep G…`. It renews, delivers, and says when something needs attention. But it takes no permission and no trust: if that company is gone tomorrow, the user, a friend or a stranger can run the same command and has the same power, which is none over where the money goes. A delivery usually costs whoever makes it 0.01 XLM, a renewal 0.2 XLM.
 

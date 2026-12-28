@@ -28,7 +28,7 @@
 | All 456 renewals follow from public data | Live | lane `rebuild` |
 | [SPEC.md](SPEC.md) is enough to compute every hash without our code | Tested. A second implementation in Python, written from the text alone, matches all three vectors | [`check.py`](packages/sdk/vectors/check.py), [`v1.json`](packages/sdk/vectors/v1.json) |
 | Whatever strangers do and in whatever order, money is on the address or in its wallet, and no delivery takes what the next renewal needs | Tested, 256 random sequences in which the network's reserve changes as well | [`invariants.rs`](contracts/forwarder/src/invariants.rs) |
-| The code on the network was built from this source | Live, plus a build in CI that has to give the same hash | lane `code`; [`ci.yml`](.github/workflows/ci.yml) |
+| The code on the network was built from this source | Live, on both networks. GitHub built it as well, got the same hash and signed it (SEP-55), and every CI run has to get it again | lane `code` for testnet; [the audit](https://usemortmain.vercel.app/a/GALCSAUGEK4DIYXJ5DBYNGACRYSC7JFTNWTXGC673JQZW4KHRMP2CJAW) for mainnet; [release](https://github.com/RaYYeR220/mortmain/releases), [`release.yml`](.github/workflows/release.yml), [`ci.yml`](.github/workflows/ci.yml) |
 | 47,770 contracts held 131 million USDC on Stellar | Read on December 25, 2026, 23:02 UTC. Changes daily | [Horizon](https://horizon.stellar.org/assets?asset_code=USDC&asset_issuer=GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN), `num_contracts` and `contracts_amount` |
 | A renewal uses at most 14% of its fixed limits and 4% of its fixed fee | Measured | `npx tsx scripts/check-footprint.ts` |
 
