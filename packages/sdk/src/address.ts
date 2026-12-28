@@ -14,7 +14,7 @@ export interface OpenedAddress {
   /** False if a step failed; the last receipt says why. If it was born, `renew` can still finish the job. */
   ok: boolean;
   address: string;
-  /** The key of the address. It has weight 0, so publishing it is safe. */
+  /** The key of the address. Once it is born the key has weight 0 on this network, and nobody needs it: forget it, unless you want to show that it does nothing. */
   deadKey: string;
   chain: Chain;
   receipts: { step: OpeningStep; receipt: Receipt }[];

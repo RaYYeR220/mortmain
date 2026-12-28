@@ -46,7 +46,7 @@ export interface Trip {
   /** Secrets of throwaway testnet accounts. They hold free test money only. */
   accounts?: Accounts;
   wallet?: { address: string; passkey: boolean };
-  deposit?: { address: string; deadKey: string };
+  deposit?: { address: string };
   courier?: CourierRecord;
   log: LogEntry[];
 }
@@ -72,7 +72,7 @@ export interface Operations {
     accounts: Accounts,
     wallet: string,
     onStep: (step: 'born' | 'armed', receipt: Receipt) => void,
-  ): Promise<{ ok: boolean; address: string; deadKey: string }>;
+  ): Promise<{ ok: boolean; address: string }>;
   withdraw(accounts: Accounts, deposit: string): Promise<Receipt>;
   deliver(accounts: Accounts, deposit: string): Promise<Receipt[]>;
   openCourier(accounts: Accounts, wallet: string, order: Order): Promise<{ address: string; json: string; receipt: Receipt }>;
@@ -163,7 +163,7 @@ export class Journey {
       const { wallet } = this.state.trip;
       if (!wallet || this.state.trip.deposit) return;
       const opened = await this.ops.openDeposit(accounts, wallet.address, (step, receipt) => this.record(step, receipt));
-      if (opened.ok) this.keep({ deposit: { address: opened.address, deadKey: opened.deadKey } });
+      if (opened.ok) this.keep({ deposit: { address: opened.address } });
     });
 
   withdraw = () =>

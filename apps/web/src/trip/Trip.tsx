@@ -3,7 +3,7 @@ import { Link } from 'wouter';
 import { Journey, type Action, type JourneyState, type StepName } from '../engine/journey.js';
 import { WITHDRAWAL, operations } from '../engine/testnet.js';
 import { passkeysWork } from '../engine/wallet.js';
-import { Copy, Id } from '../ui/Id.js';
+import { Id } from '../ui/Id.js';
 import { amount } from '../ui/format.js';
 import { Log } from './Log.js';
 import { Send } from './Send.js';
@@ -102,7 +102,7 @@ export default function Trip() {
             {deposit ? (
               <>
                 <p className="wrap-anywhere"><Id id={deposit.address} full /></p>
-                <p>This is what you would paste into the exchange. Its private key is <span className="mono wrap-anywhere">{deposit.deadKey}</span> <Copy text={deposit.deadKey} /> and it opens nothing, so we can show it.</p>
+                <p>This is what you would paste into the exchange. Its private key lost all power in the transaction that opened the address, and this page did not keep it.</p>
                 <p><Link href={`/a/${deposit.address}`}>Check every guarantee yourself</Link></p>
               </>
             ) : (

@@ -53,6 +53,14 @@ describe('the whole trip', () => {
     expect(journey.get().busy).toBeUndefined();
   });
 
+  it('forgets the key of the new address, though it has no power', async () => {
+    const store = memory();
+    const journey = await withWallet(network(), store);
+    await journey.openDeposit();
+    expect(journey.get().trip.deposit).toEqual({ address: 'GDEPOSIT' });
+    expect(JSON.stringify(new Journey(network(), store).get())).not.toContain('SDEAD');
+  });
+
   it('makes the throwaway accounts once, however many steps ask for them', async () => {
     const ops = network();
     const journey = new Journey(ops, memory());
@@ -75,7 +83,7 @@ describe('when a step fails', () => {
     const journey = await withWallet(network({
       openDeposit: async (_a, _w, onStep) => {
         onStep('born', { ok: false, hash: 'bb', code: 'tx_too_late' });
-        return { ok: false, address: 'G', deadKey: 'S' };
+        return { ok: false, address: 'G' };
       },
     }));
     await journey.openDeposit();
