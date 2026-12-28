@@ -135,6 +135,8 @@ gh attestation verify artifacts/mortmain_forwarder.wasm \
   --repo RaYYeR220/mortmain --signer-repo stellar-expert/soroban-build-workflow
 ```
 
+In the Stellar Registry on mainnet the contract is called [`unverified/mortmain`](https://stellar.rgstry.xyz/contracts/unverified/mortmain), and its code [`unverified/mortmain-forwarder`](https://stellar.rgstry.xyz/wasms/unverified/mortmain-forwarder). "Unverified" is the part of the registry that is open to everybody. The name is for people. We own it and could point it elsewhere, so the SDK never looks it up: it has the contract and its hash written in.
+
 **Who presses the buttons?** Normally the maker of the wallet, who runs `mortmain keep G…`. It renews, delivers, and says when something needs attention. But it takes no permission and no trust: if that company is gone tomorrow, the user, a friend or a stranger can run the same command and has the same power, which is none over where the money goes. A delivery usually costs whoever makes it 0.01 XLM, a renewal 0.2 XLM.
 
 The exact construction, enough to write a second implementation from, is in [SPEC.md](SPEC.md).
