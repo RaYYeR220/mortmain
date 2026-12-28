@@ -6,8 +6,9 @@ const site = process.env['SITE'];
 /** Drives the built site against the live testnet, with a passkey device made in software. */
 export default defineConfig({
   testDir: 'e2e',
-  timeout: 240_000,
-  expect: { timeout: 60_000 },
+  // Real transactions on a public network, and one test waits two minutes for a refund to open.
+  timeout: 400_000,
+  expect: { timeout: 100_000 },
   fullyParallel: true,
   workers: 4,
   retries: process.env['CI'] ? 1 : 0,

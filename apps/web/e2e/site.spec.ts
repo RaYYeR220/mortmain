@@ -68,7 +68,7 @@ test('money an exchange cannot take comes back', async ({ page }) => {
   await receive(page);
   await page.getByRole('checkbox').check();
   await press(page, 'Send with the passkey');
-  await expect(page.getByTestId('outcome')).toContainText('went back to your wallet', { timeout: 200_000 });
+  await expect(page.getByTestId('outcome')).toContainText('went back to your wallet', { timeout: 300_000 });
   await expect(page.getByTestId('at-wallet')).toContainText('25');
 });
 
