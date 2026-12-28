@@ -22,7 +22,7 @@ Every known way around this has a catch: the address expires, or everybody's mon
 
 ## Check it in five minutes
 
-Or [watch it in two and a half](https://youtu.be/yarca3faUKo).
+Or [watch it in two and a half](https://youtu.be/CLObh8r_xsM).
 
 1. **Steal the money.** Open [usemortmain.vercel.app](https://usemortmain.vercel.app/#steal). The private key of a mainnet address with real dollars on it is on the page. Your browser signs with it and sends the theft to the network, which answers `tx_bad_auth`.
 2. **Take the whole trip.** [Make a wallet with a passkey](https://usemortmain.vercel.app/app), give it an address, let a test exchange pay it, deliver the money, send some back with a memo. On testnet, about two minutes, no sign-up, nothing to pay.
