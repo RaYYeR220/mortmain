@@ -125,7 +125,7 @@ stellar tx new payment --amount ${Number(mainnet.dollars) * 1e7} \\
 error: transaction submission failed: TxBadAuth
 \`\`\`
 
-Put your own address after \`--destination\`; the answer is the same. Then see why, in the folder from above:
+Put your own address after \`--destination\`; the answer is the same. Then see why:
 
 \`\`\`sh
 npx mortmain audit ${mainnet.address} --network mainnet

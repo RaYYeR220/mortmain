@@ -60,7 +60,7 @@ stellar tx new payment --amount 20000000 \
 error: transaction submission failed: TxBadAuth
 ```
 
-Put your own address after `--destination`; the answer is the same. Then see why, in the folder from above:
+Put your own address after `--destination`; the answer is the same. Then see why:
 
 ```sh
 npx mortmain audit GALCSAUGEK4DIYXJ5DBYNGACRYSC7JFTNWTXGC673JQZW4KHRMP2CJAW --network mainnet
