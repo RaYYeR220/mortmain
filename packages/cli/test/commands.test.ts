@@ -1,6 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Keypair } from '@stellar/stellar-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as sdk from 'mortmain-sdk';
 import { run } from '../src/commands.js';
@@ -25,7 +26,7 @@ const { extendStorage, account, boundPlan, areStellarAssets, send } = vi.hoisted
 
 const WALLET = 'CCLCHXWYTSBLVEXNR6Z57Q6WNRHKZVPMGRHLX6E466MAP3HEATHFH42Q';
 const EXCHANGE = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
-const PAYER = 'SDHOAMBNLGCE2MV5ZKIVZAQD3VCLGP53P3OBSBI6UN5L5XZI5TKHFQL4';
+const PAYER = Keypair.random().secret();
 const net = sdk.TESTNET;
 const usdc = sdk.usdc(net);
 const plan = sdk.newPlan({ net, latestLedger: 1_000, to: WALLET, assets: [usdc], schedule: { links: 3 } });

@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
+import { Keypair } from '@stellar/stellar-sdk';
 import { describe, expect, it } from 'vitest';
 import { toDecimal } from 'mortmain-sdk';
 import { run } from '../src/commands.js';
@@ -8,8 +9,8 @@ import { parseAmount, receiptLine, reportLines } from '../src/output.js';
 
 const WALLET = 'CCLCHXWYTSBLVEXNR6Z57Q6WNRHKZVPMGRHLX6E466MAP3HEATHFH42Q';
 const CLASSIC = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
-/** A key that never held anything, so a test that reached the network would fail. */
-const PAYER = 'SDHOAMBNLGCE2MV5ZKIVZAQD3VCLGP53P3OBSBI6UN5L5XZI5TKHFQL4';
+/** A new key that holds nothing, so a test that reached the network would fail. */
+const PAYER = Keypair.random().secret();
 
 async function cli(args: string, env: NodeJS.ProcessEnv = { MORTMAIN_PAYER: PAYER }) {
   let out = '';
