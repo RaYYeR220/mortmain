@@ -1,6 +1,6 @@
 import { useEffect, useRef, type KeyboardEvent, type PointerEvent } from 'react';
 import { Link } from 'wouter';
-import { BORN, DAYS, RENEWALS, opens } from './schedule.js';
+import { BORN, RENEWALS, daysUntil, opens } from './schedule.js';
 import { Road, type Reading } from './road.js';
 
 const LAST = RENEWALS - 1;
@@ -8,7 +8,7 @@ const LAST = RENEWALS - 1;
 /** What the label next to a disc says: a title and a line below it. */
 function words({ disc, why }: Reading): [string, string] {
   if (why === 'travelling') return [opens(disc), disc === LAST ? 'the last renewal' : `renewal ${disc}`];
-  if (why === 'live') return [`Renewal ${disc} is in force`, `the next one opens in ${disc === 0 ? `${DAYS} days` : opens(disc + 1)}`];
+  if (why === 'live') return [`Renewal ${disc} is in force`, `the next one opens in ${disc === 0 ? `${daysUntil(1)} days` : opens(disc + 1)}`];
   return [`Renewal ${disc}`, disc === 0 ? `ran when the address was born, ${BORN}` : `opens around ${opens(disc)}`];
 }
 
